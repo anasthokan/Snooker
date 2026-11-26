@@ -363,24 +363,154 @@ button.bracket-cell {
 }
 
 .live-score-page {
-  min-height: 100vh;
-  padding: 1.25rem;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
   background: var(--bg-primary);
   color: var(--text-primary);
 }
 
+.live-score-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.live-score-fit {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1600px;
+  min-height: 900px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 18px 22px 22px;
+  transform-origin: top left;
+  background: var(--bg-primary);
+}
+
 .live-score-banner {
-  margin-bottom: 1rem;
+  flex: 0 0 auto;
+  margin-bottom: 12px;
 }
 
 .live-score-banner h1 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: 1.75rem;
+  line-height: 1.1;
 }
 
 .live-score-banner p {
   margin: 0.25rem 0 0;
   color: var(--text-secondary);
+}
+
+.scoreboard-screen {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 460px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.scoreboard-screen > .page-header {
+  display: none;
+}
+
+.scoreboard-screen > .scoreboard-side {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.scoreboard-screen .kpi-card {
+  padding: 0.85rem 1rem;
+}
+
+.scoreboard-screen .tournament-champion {
+  flex: 0 0 auto;
+  padding: 0.65rem 0.85rem;
+}
+
+.scoreboard-screen .tournament-champion-name {
+  font-size: 1.45rem;
+}
+
+.scoreboard-screen .tournament-now-playing {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scoreboard-screen .score-sheet {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scoreboard-screen .score-sheet-head {
+  font-size: 1.45rem;
+  margin: 0.35rem 0 0.5rem;
+}
+
+.scoreboard-screen .score-table {
+  font-size: 0.95rem;
+}
+
+.scoreboard-screen .score-tally {
+  margin: 0.5rem 0 0;
+  font-size: 1.15rem;
+}
+
+.scoreboard-screen > .bracket-board,
+.scoreboard-screen > .tournament-rounds {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+}
+
+.scoreboard-screen .bracket-cell {
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+  font-size: 0.85rem;
+}
+
+.scoreboard-screen .bracket-group {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scoreboard-screen .bracket-columns {
+  flex: 1;
+  min-width: 0;
+}
+
+.scoreboard-screen .bracket-column {
+  flex: 1;
+  min-width: 0;
+}
+
+.scoreboard-screen .tournament-rounds {
+  columns: 2;
+  column-gap: 16px;
+  display: block;
+}
+
+.scoreboard-screen .tournament-rounds > div {
+  break-inside: avoid;
+  margin-bottom: 12px;
 }
 
 .score-remove {
@@ -404,4 +534,15 @@ button.bracket-cell {
       "top-right"
       "bottom-right";
   }
+
+  .live-score-page .bracket-board {
+    grid-template-columns: minmax(0, 1fr) minmax(150px, 210px) minmax(0, 1fr);
+    grid-template-areas:
+      "top-left center top-right"
+      "bottom-left center bottom-right";
+  }
+}
+
+.live-score-page .bracket-board {
+  overflow: visible;
 }

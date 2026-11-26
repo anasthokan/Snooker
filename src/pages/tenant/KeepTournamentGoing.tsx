@@ -779,7 +779,7 @@ export default function KeepTournamentGoing({
   const finalMatch = tournament.finalFour?.[1]?.[0];
 
   return (
-    <div>
+    <div className={readOnly ? 'scoreboard-screen' : undefined}>
       <div className="page-header">
         <div>
           <h2>Tournaments</h2>
@@ -806,15 +806,16 @@ export default function KeepTournamentGoing({
         <p className="tournament-hint" style={{ marginBottom: '1rem' }}>{shareNote}</p>
       )}
 
+      <div className="scoreboard-side">
       {champion && (
-        <div className="kpi-card tournament-champion" style={{ marginBottom: '1.25rem' }}>
+        <div className="kpi-card tournament-champion" style={readOnly ? undefined : { marginBottom: '1.25rem' }}>
           <p style={{ margin: 0, color: 'var(--text-secondary)' }}>Champion</p>
           <p className="tournament-champion-name">{champion.label}</p>
         </div>
       )}
 
       {scoreMatch && (
-        <div className="kpi-card tournament-now-playing" style={{ marginBottom: '1.25rem' }}>
+        <div className="kpi-card tournament-now-playing" style={readOnly ? undefined : { marginBottom: '1.25rem' }}>
           <h3>{scoreMatch.winnerId ? 'Match score' : 'Now Playing'}</h3>
           <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
             {grouped
@@ -832,6 +833,7 @@ export default function KeepTournamentGoing({
           />
         </div>
       )}
+      </div>
 
       {grouped && leftSemi && rightSemi && finalMatch && (
         <div className="bracket-board">

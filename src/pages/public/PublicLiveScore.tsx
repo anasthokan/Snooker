@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { fetchPublicTournament } from '../../api/tournamentLive';
 import KeepTournamentGoing from '../tenant/KeepTournamentGoing';
@@ -9,6 +9,8 @@ export default function PublicLiveScore() {
   const [board, setBoard] = useState<TournamentState | null>(null);
   const [error, setError] = useState('');
   const loaded = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const fitRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -35,19 +37,45 @@ export default function PublicLiveScore() {
     };
   }, [token]);
 
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    const fit = fitRef.current;
+    if (!stage || !fit) return;
+
+    const apply = () => {
+      const width = Math.max(fit.scrollWidth, 1);
+      const height = Math.max(fit.scrollHeight, 1);
+      const scale = Math.min((stage.clientWidth - 2) / width, (stage.clientHeight - 2) / height);
+      const safe = Number.isFinite(scale) && scale > 0 ? scale : 1;
+      fit.style.transform = `scale(${safe})`;
+      fit.style.left = `${(stage.clientWidth - width * safe) / 2}px`;
+      fit.style.top = `${(stage.clientHeight - height * safe) / 2}px`;
+    };
+
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(stage);
+    window.addEventListener('resize', apply);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', apply);
+    };
+  }, [board, error]);
+
   return (
     <div className="live-score-page">
-      <header className="live-score-banner">
-        <div>
-          <h1>Live scores</h1>
-          <p>View only. Scores update automatically.</p>
+      <div className="live-score-stage" ref={stageRef}>
+        <div className="live-score-fit" ref={fitRef}>
+          <header className="live-score-banner">
+            <h1>Live scores</h1>
+          </header>
+          {error ? (
+            <p className="toast-error">{error}</p>
+          ) : (
+            <KeepTournamentGoing readOnly liveBoard={board} />
+          )}
         </div>
-      </header>
-      {error ? (
-        <p className="toast-error">{error}</p>
-      ) : (
-        <KeepTournamentGoing readOnly liveBoard={board} />
-      )}
+      </div>
     </div>
   );
 }
