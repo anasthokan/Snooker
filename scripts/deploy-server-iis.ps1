@@ -63,6 +63,10 @@ if (-not $SkipBuild) {
         Write-Host "VITE_API_BASE_URL=$ApiUrl"
     }
     npm run build:split
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "ERROR: frontend build failed." -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
     if (-not (Test-Path (Join-Path $DistDir "index.html"))) {
         Write-Host "ERROR: dist\index.html not found after build." -ForegroundColor Red
         exit 1

@@ -770,6 +770,8 @@ export default function KeepTournamentGoing({
     );
   }
 
+  if (!tournament) return null;
+
   const totalRounds = tournament.rounds.length;
   const grouped = tournament.format === 'groups' && tournament.groups && tournament.finalFour;
   const leftSemi = tournament.finalFour?.[0]?.[0];

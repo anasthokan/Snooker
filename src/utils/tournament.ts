@@ -249,9 +249,11 @@ function syncFinalFour(groups: GroupBracket[], finalFour: BracketMatch[][]) {
   for (const semi of finalFour[0]) {
     if (semi.winnerId && semi.slotA && semi.slotB) propagateWinner(finalFour, semi);
   }
+  const finalSlotA = final.slotA as Competitor | null;
+  const finalSlotB = final.slotB as Competitor | null;
   if (
     previousFinalWinner &&
-    (final.slotA?.id === previousFinalWinner || final.slotB?.id === previousFinalWinner)
+    (finalSlotA?.id === previousFinalWinner || finalSlotB?.id === previousFinalWinner)
   ) {
     final.winnerId = previousFinalWinner;
   }
