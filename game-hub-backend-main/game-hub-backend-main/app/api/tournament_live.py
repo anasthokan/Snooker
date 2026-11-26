@@ -1,0 +1,71 @@
+"""Staff publish and public read-only tournament scoreboard."""
+
+import json
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.orm import Session
+
+from app.api.dependencies import RequireCashier, get_current_user
+from app.core.database import get_db
+from app.models.tournament_live import TournamentLive
+from app.models.user import User
+from app.schemas.common import SuccessResponse
+
+router = APIRouter(prefix="/tournament-live", tags=["Tournament Live"], dependencies=[RequireCashier])
+public_router = APIRouter(prefix="/public/tournament", tags=["Tournament Live"])
+
+
+class PublishBody(BaseModel):
+    board: dict = Field(default_factory=dict)
+
+    @field_validator("board")
+    @classmethod
+    def limit_size(cls, value: dict) -> dict:
+        if len(json.dumps(value)) > 500_000:
+            raise ValueError("Scoreboard is too large")
+        return value
+
+
+class PublishResult(BaseModel):
+    token: str
+
+
+class PublicBoard(BaseModel):
+    token: str
+    updated_at: str
+    board: dict
+
+
+@router.post("", response_model=SuccessResponse[PublishResult])
+def publish_board(
+    body: PublishBody,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    row = db.query(TournamentLive).filter(TournamentLive.tenant_id == current_user.tenant_id).first()
+    if row is None:
+        row = TournamentLive(
+            token=secrets.token_urlsafe(9),
+            tenant_id=current_user.tenant_id,
+            board=body.board,
+        )
+        db.add(row)
+    else:
+        row.board = body.board
+    db.commit()
+    db.refresh(row)
+    return SuccessResponse(data=PublishResult(token=row.token), message="Scoreboard published")
+
+
+@public_router.get("/{token}", response_model=SuccessResponse[PublicBoard])
+def read_board(token: str, db: Session = Depends(get_db)):
+    row = db.query(TournamentLive).filter(TournamentLive.token == token).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scoreboard not found")
+    updated = row.updated_at.isoformat() if row.updated_at else ""
+    return SuccessResponse(
+        data=PublicBoard(token=row.token, updated_at=updated, board=row.board or {}),
+        message="OK",
+    )

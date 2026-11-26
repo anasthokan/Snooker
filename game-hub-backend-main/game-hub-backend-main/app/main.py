@@ -28,6 +28,8 @@ from app.api.public_payments import router as public_payments_router
 from app.api.customer_portal import router as customer_portal_router
 from app.api.profile import router as profile_router
 from app.api.ai import router as ai_router
+from app.api.tournament_live import public_router as tournament_public_router
+from app.api.tournament_live import router as tournament_live_router
 from app.core.config import get_settings
 from app.middleware.tenant import TenantMiddleware
 from app.services.upload_service import get_upload_root
@@ -87,6 +89,8 @@ app.include_router(reports_router)
 app.include_router(repayments_router)
 app.include_router(profile_router)
 app.include_router(ai_router)
+app.include_router(tournament_live_router)
+app.include_router(tournament_public_router)
 
 # Serve uploaded files (tenant logos, profile pictures) at /static/uploads
 _upload_root = get_upload_root()
