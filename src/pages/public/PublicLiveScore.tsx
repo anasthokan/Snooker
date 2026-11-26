@@ -13,12 +13,11 @@ export default function PublicLiveScore() {
   const fitRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!token) return;
     let stop = false;
 
     const load = async () => {
       try {
-        const next = await fetchPublicTournament(token);
+        const next = await fetchPublicTournament(token || undefined);
         if (!stop) {
           loaded.current = true;
           setBoard(next);

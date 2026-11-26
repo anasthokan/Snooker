@@ -59,13 +59,26 @@ def publish_board(
     return SuccessResponse(data=PublishResult(token=row.token), message="Scoreboard published")
 
 
-@public_router.get("/{token}", response_model=SuccessResponse[PublicBoard])
-def read_board(token: str, db: Session = Depends(get_db)):
-    row = db.query(TournamentLive).filter(TournamentLive.token == token).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail="Scoreboard not found")
+def _public_board(row: TournamentLive) -> SuccessResponse[PublicBoard]:
     updated = row.updated_at.isoformat() if row.updated_at else ""
     return SuccessResponse(
         data=PublicBoard(token=row.token, updated_at=updated, board=row.board or {}),
         message="OK",
     )
+
+
+@public_router.get("", response_model=SuccessResponse[PublicBoard])
+def read_current_board(db: Session = Depends(get_db)):
+    """One parlour for now: the latest published board, with no token in the URL."""
+    row = db.query(TournamentLive).order_by(TournamentLive.updated_at.desc()).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scoreboard not found")
+    return _public_board(row)
+
+
+@public_router.get("/{token}", response_model=SuccessResponse[PublicBoard])
+def read_board(token: str, db: Session = Depends(get_db)):
+    row = db.query(TournamentLive).filter(TournamentLive.token == token).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Scoreboard not found")
+    return _public_board(row)

@@ -51,6 +51,7 @@ export default function App() {
           <Route path="/signup/success" element={<SignupSuccess />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/pay" element={<CustomerPay />} />
+          <Route path="/live" element={<PublicLiveScore />} />
           <Route path="/live/:token" element={<PublicLiveScore />} />
           <Route path="/pay/success" element={<PaySuccess />} />
           <Route path="/customer/login" element={<CustomerLogin />} />

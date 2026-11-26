@@ -16,13 +16,14 @@ export async function publishTournament(board: TournamentState): Promise<string>
   return res.data.token;
 }
 
-export function publicScoreUrl(token: string): string {
-  return `${window.location.origin}/live/${token}`;
+export function publicScoreUrl(): string {
+  return `${window.location.origin}/live`;
 }
 
-export async function fetchPublicTournament(token: string): Promise<TournamentState> {
-  const res = await api.get<PublicResponse>(`/public/tournament/${encodeURIComponent(token)}`, {
-    skipAuth: true,
-  });
+export async function fetchPublicTournament(token?: string): Promise<TournamentState> {
+  const path = token
+    ? `/public/tournament/${encodeURIComponent(token)}`
+    : '/public/tournament';
+  const res = await api.get<PublicResponse>(path, { skipAuth: true });
   return res.data.board;
 }

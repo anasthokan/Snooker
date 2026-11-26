@@ -310,8 +310,8 @@ export default function KeepTournamentGoing({
   const handleShare = async () => {
     if (!tournament) return;
     try {
-      const token = await publishTournament(tournament);
-      const url = publicScoreUrl(token);
+      await publishTournament(tournament);
+      const url = publicScoreUrl();
       try {
         await navigator.clipboard.writeText(url);
         setShareNote(`Link copied. Anyone can view scores at ${url}`);
@@ -322,7 +322,7 @@ export default function KeepTournamentGoing({
       const existing = savedShareToken();
       setShareNote(
         existing
-          ? `Could not update the link. Last link: ${publicScoreUrl(existing)}`
+          ? `Could not update the link. Last link: ${publicScoreUrl()}`
           : 'Could not create the link. Check that the API is running.'
       );
     }
