@@ -69,12 +69,12 @@ function BracketPair({
   selected?: boolean;
   onSelect: (matchId: string) => void;
 }) {
-  if (!match.slotA && !match.slotB) return null;
+  const empty = !match.slotA && !match.slotB;
   const open = !!(match.slotA && match.slotB && match.slotA.label !== 'BYE' && match.slotB.label !== 'BYE');
   const tally = frameTally(match);
   const hasFrames = (match.frames?.length ?? 0) > 0;
   return (
-    <div className={`bracket-pair${open ? ' bracket-pair--open' : ''}${selected ? ' bracket-pair--selected' : ''}`}>
+    <div className={`bracket-pair${empty ? ' bracket-pair--empty' : ''}${open ? ' bracket-pair--open' : ''}${selected ? ' bracket-pair--selected' : ''}`}>
       <BracketSlot
         label={match.slotA?.label ?? 'TBD'}
         tone={tone}
