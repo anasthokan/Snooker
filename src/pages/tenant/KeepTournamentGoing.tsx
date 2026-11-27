@@ -1,5 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { publicScoreUrl, publishTournament, savedShareToken } from '../../api/tournamentLive';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  clearPublishedTournament,
+  fetchMyTournament,
+  markSynced,
+  publicScoreUrl,
+  publishTournament,
+  savedShareToken,
+  savedSyncAt,
+  tournamentActivity,
+} from '../../api/tournamentLive';
 import {
   addMatchFrame,
   buildCompetitorList,
@@ -275,13 +284,113 @@ export default function KeepTournamentGoing({
   const [pickB, setPickB] = useState<string | null>(null);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [shareNote, setShareNote] = useState('');
+  const [ready, setReady] = useState(readOnly);
+  const stepRef = useRef(step);
+  const tournamentRef = useRef(tournament);
+  const savingRef = useRef(false);
+  const seenMsRef = useRef(0);
+  const readyRef = useRef(readOnly);
+  stepRef.current = step;
+  tournamentRef.current = tournament;
 
   useEffect(() => {
     if (readOnly) {
       setTournament(liveBoard ?? null);
       return;
     }
-    setTournament(loadTournament());
+
+    let stop = false;
+
+    const adopt = (board: TournamentState, updatedMs: number) => {
+      saveTournament(board);
+      const repaired = loadTournament() ?? board;
+      seenMsRef.current = updatedMs;
+      markSynced(updatedMs);
+      setTournament(repaired);
+    };
+
+    const pushLocal = async (board: TournamentState) => {
+      setTournament(board);
+      savingRef.current = true;
+      try {
+        const meta = await publishTournament(board);
+        if (!stop) seenMsRef.current = meta.updatedMs;
+      } catch {
+        if (!stop) {
+          setShareNote('Saved on this PC only. Open Tournaments again when the server is reachable.');
+        }
+      } finally {
+        savingRef.current = false;
+      }
+    };
+
+    const reconcile = async () => {
+      const local = loadTournament();
+      try {
+        const remote = await fetchMyTournament();
+        if (stop) return;
+        if (!remote) {
+          if (local) await pushLocal(local);
+          else setTournament(null);
+          return;
+        }
+        if (!local) {
+          adopt(remote.board, remote.updatedMs);
+          return;
+        }
+        const synced = savedSyncAt();
+        if (!synced) {
+          if (tournamentActivity(local) >= tournamentActivity(remote.board)) await pushLocal(local);
+          else adopt(remote.board, remote.updatedMs);
+          return;
+        }
+        if (remote.updatedMs > synced) adopt(remote.board, remote.updatedMs);
+        else {
+          setTournament(local);
+          seenMsRef.current = synced;
+        }
+      } catch {
+        if (!stop) {
+          setTournament(local);
+          seenMsRef.current = savedSyncAt();
+        }
+      }
+    };
+
+    const tick = async () => {
+      if (!readyRef.current || savingRef.current || stop) return;
+      if (stepRef.current !== 'names' && !tournamentRef.current) return;
+      try {
+        const remote = await fetchMyTournament();
+        if (stop || savingRef.current) return;
+        if (!remote) {
+          if (tournamentRef.current && seenMsRef.current) {
+            saveTournament(null);
+            seenMsRef.current = 0;
+            markSynced(0);
+            setTournament(null);
+          }
+          return;
+        }
+        if (remote.updatedMs > seenMsRef.current) {
+          if (stepRef.current !== 'names' && !tournamentRef.current) return;
+          adopt(remote.board, remote.updatedMs);
+        }
+      } catch {
+        // Keep the board already on screen if this refresh fails.
+      }
+    };
+
+    void reconcile().finally(() => {
+      if (stop) return;
+      readyRef.current = true;
+      setReady(true);
+    });
+    const timer = window.setInterval(() => void tick(), 4000);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
   }, [readOnly, liveBoard]);
 
   const nextMatch = useMemo(
@@ -302,15 +411,29 @@ export default function KeepTournamentGoing({
   const persist = (next: TournamentState | null) => {
     setTournament(next);
     saveTournament(next);
-    if (next && savedShareToken()) {
-      void publishTournament(next).catch(() => undefined);
-    }
+    savingRef.current = true;
+    const job = next
+      ? publishTournament(next).then((meta) => {
+          seenMsRef.current = meta.updatedMs;
+        })
+      : clearPublishedTournament().then(() => {
+          seenMsRef.current = 0;
+        });
+    void job
+      .catch(() => {
+        setShareNote('Saved on this PC only. The other PC will not see this change until the server accepts it.');
+      })
+      .finally(() => {
+        savingRef.current = false;
+      });
   };
 
   const handleShare = async () => {
     if (!tournament) return;
+    savingRef.current = true;
     try {
-      await publishTournament(tournament);
+      const meta = await publishTournament(tournament);
+      seenMsRef.current = meta.updatedMs;
       const url = publicScoreUrl();
       try {
         await navigator.clipboard.writeText(url);
@@ -325,6 +448,8 @@ export default function KeepTournamentGoing({
           ? `Could not update the link. Last link: ${publicScoreUrl()}`
           : 'Could not create the link. Check that the API is running.'
       );
+    } finally {
+      savingRef.current = false;
     }
   };
 
@@ -491,6 +616,15 @@ export default function KeepTournamentGoing({
     setPickA(null);
     setPickB(null);
   };
+
+  if (!readOnly && !ready) {
+    return (
+      <div className="page-header">
+        <h2>Tournaments</h2>
+        <p className="tournament-hint">Loading tournament…</p>
+      </div>
+    );
+  }
 
   if (readOnly && !tournament) {
     return (

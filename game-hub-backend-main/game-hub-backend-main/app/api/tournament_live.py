@@ -2,10 +2,12 @@
 
 import json
 import secrets
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.api.dependencies import RequireCashier, get_current_user
 from app.core.database import get_db
@@ -30,6 +32,7 @@ class PublishBody(BaseModel):
 
 class PublishResult(BaseModel):
     token: str
+    updated_at: str
 
 
 class PublicBoard(BaseModel):
@@ -54,17 +57,53 @@ def publish_board(
         db.add(row)
     else:
         row.board = body.board
+        flag_modified(row, "board")
+    row.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(row)
-    return SuccessResponse(data=PublishResult(token=row.token), message="Scoreboard published")
+    return SuccessResponse(
+        data=PublishResult(token=row.token, updated_at=_updated_at(row)),
+        message="Scoreboard published",
+    )
+
+
+def _updated_at(row: TournamentLive) -> str:
+    return row.updated_at.isoformat() if row.updated_at else ""
+
+
+def _tenant_board(db: Session, tenant_id: int) -> TournamentLive | None:
+    return db.query(TournamentLive).filter(TournamentLive.tenant_id == tenant_id).first()
 
 
 def _public_board(row: TournamentLive) -> SuccessResponse[PublicBoard]:
-    updated = row.updated_at.isoformat() if row.updated_at else ""
     return SuccessResponse(
-        data=PublicBoard(token=row.token, updated_at=updated, board=row.board or {}),
+        data=PublicBoard(token=row.token, updated_at=_updated_at(row), board=row.board or {}),
         message="OK",
     )
+
+
+@router.get("", response_model=SuccessResponse[PublicBoard])
+def read_my_board(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The parlour's current tournament, so the same login sees it on every PC."""
+    row = _tenant_board(db, current_user.tenant_id)
+    if row is None or not isinstance(row.board, dict) or not row.board.get("id"):
+        raise HTTPException(status_code=404, detail="Scoreboard not found")
+    return _public_board(row)
+
+
+@router.delete("", response_model=SuccessResponse[dict])
+def clear_board(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    row = _tenant_board(db, current_user.tenant_id)
+    if row is not None:
+        db.delete(row)
+        db.commit()
+    return SuccessResponse(data={}, message="Scoreboard cleared")
 
 
 @public_router.get("", response_model=SuccessResponse[PublicBoard])
