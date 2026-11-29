@@ -30,6 +30,7 @@ import Customers from './pages/tenant/Customers';
 import CustomerAccounts from './pages/tenant/CustomerAccounts';
 import CustomerPay from './pages/public/CustomerPay';
 import PublicLiveScore from './pages/public/PublicLiveScore';
+import ScoreOverlay from './pages/public/ScoreOverlay';
 import PaySuccess from './pages/public/PaySuccess';
 import CustomerLogin from './pages/customer/CustomerLogin';
 import CustomerSignup from './pages/customer/CustomerSignup';
@@ -51,6 +52,7 @@ export default function App() {
           <Route path="/signup/success" element={<SignupSuccess />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/pay" element={<CustomerPay />} />
+          <Route path="/overlay" element={<ScoreOverlay />} />
           <Route path="/live" element={<PublicLiveScore />} />
           <Route path="/live/:token" element={<PublicLiveScore />} />
           <Route path="/pay/success" element={<PaySuccess />} />

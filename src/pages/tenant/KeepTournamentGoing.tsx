@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ApiError } from '../../api/client';
 import {
   clearPublishedTournament,
   fetchMyTournament,
+  isPendingSync,
+  markPending,
   markSynced,
+  overlayScoreUrl,
   publicScoreUrl,
   publishTournament,
   savedShareToken,
   savedSyncAt,
-  tournamentActivity,
+  serverIsNewer,
 } from '../../api/tournamentLive';
 import {
   addMatchFrame,
@@ -15,7 +19,7 @@ import {
   canPickWinner,
   competitorCountLabel,
   createGroupedTournament,
-  findMatch,
+  displayMatch,
   frameResult,
   frameTally,
   GROUP_META,
@@ -29,6 +33,7 @@ import {
   roundLabel,
   saveTournament,
   setMatchWinner,
+  setStreamScore,
   type BracketMatch,
   type Competitor,
   type GroupBracket,
@@ -219,6 +224,68 @@ function ScoreSheet({
   );
 }
 
+function StreamControls({
+  match,
+  pointsA,
+  pointsB,
+  ahead,
+  remaining,
+  onSave,
+}: {
+  match: BracketMatch;
+  pointsA: number;
+  pointsB: number;
+  ahead: number;
+  remaining: number;
+  onSave: (pointsA: number, pointsB: number, ahead: number, remaining: number) => void;
+}) {
+  const [pointA, setPointA] = useState(String(pointsA));
+  const [pointB, setPointB] = useState(String(pointsB));
+  const [aheadText, setAheadText] = useState(String(ahead));
+  const [remainingText, setRemainingText] = useState(String(remaining));
+  const [saved, setSaved] = useState(false);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const nextA = Number(pointA);
+    const nextB = Number(pointB);
+    const nextAhead = Number(aheadText);
+    const nextRemaining = Number(remainingText);
+    if ([nextA, nextB, nextAhead, nextRemaining].some((value) => Number.isNaN(value) || value < 0)) return;
+    onSave(nextA, nextB, nextAhead, nextRemaining);
+    setSaved(true);
+  };
+
+  return (
+    <form className="stream-form" onSubmit={submit}>
+      <h4>Stream overlay</h4>
+      <p className="tournament-hint">
+        Names and frames come from this match. Points, ahead and remaining show on the YouTube overlay.
+      </p>
+      <div className="stream-form-grid">
+        <label>
+          {match.slotA?.label} points
+          <input className="form-input" type="number" min={0} value={pointA} onChange={(event) => { setSaved(false); setPointA(event.target.value); }} />
+        </label>
+        <label>
+          {match.slotB?.label} points
+          <input className="form-input" type="number" min={0} value={pointB} onChange={(event) => { setSaved(false); setPointB(event.target.value); }} />
+        </label>
+        <label>
+          Ahead
+          <input className="form-input" type="number" min={0} value={aheadText} onChange={(event) => { setSaved(false); setAheadText(event.target.value); }} />
+        </label>
+        <label>
+          Remaining
+          <input className="form-input" type="number" min={0} value={remainingText} onChange={(event) => { setSaved(false); setRemainingText(event.target.value); }} />
+        </label>
+      </div>
+      <button type="submit" className="btn btn-primary">Update overlay</button>
+      {saved && <p className="tournament-hint">Shown on the overlay.</p>}
+    </form>
+  );
+}
+
 function GroupColumn({
   group,
   tone,
@@ -284,14 +351,71 @@ export default function KeepTournamentGoing({
   const [pickB, setPickB] = useState<string | null>(null);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [shareNote, setShareNote] = useState('');
+  const [syncNote, setSyncNote] = useState('');
   const [ready, setReady] = useState(readOnly);
   const stepRef = useRef(step);
   const tournamentRef = useRef(tournament);
   const savingRef = useRef(false);
   const seenMsRef = useRef(0);
   const readyRef = useRef(readOnly);
+  const saveChain = useRef(Promise.resolve());
   stepRef.current = step;
   tournamentRef.current = tournament;
+
+  const applyRemote = (board: TournamentState, updatedMs: number) => {
+    saveTournament(board);
+    const repaired = loadTournament() ?? board;
+    seenMsRef.current = updatedMs;
+    markSynced(updatedMs);
+    markPending(false);
+    tournamentRef.current = repaired;
+    setTournament(repaired);
+  };
+  const applyRemoteRef = useRef(applyRemote);
+  applyRemoteRef.current = applyRemote;
+
+  const commitBoard = async (board: TournamentState | null) => {
+    try {
+      if (!board) {
+        await clearPublishedTournament(seenMsRef.current);
+        seenMsRef.current = 0;
+        setSyncNote('');
+        return;
+      }
+      const meta = await publishTournament(board, seenMsRef.current);
+      seenMsRef.current = meta.updatedMs;
+      markPending(false);
+      setSyncNote('');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        markPending(false);
+        try {
+          const remote = await fetchMyTournament();
+          if (remote) applyRemote(remote.board, remote.updatedMs);
+        } catch {
+          // The next poll loads the other PC's board.
+        }
+        setSyncNote('The other PC has a newer score. This screen is now showing that board.');
+        return;
+      }
+      markPending(true);
+      setSyncNote('Saved on this PC only. The other PC cannot see this score until the server accepts it.');
+    }
+  };
+  const commitRef = useRef(commitBoard);
+  commitRef.current = commitBoard;
+
+  const queueSave = (board: TournamentState | null) => {
+    savingRef.current = true;
+    const queued = saveChain.current.catch(() => undefined).then(() => commitRef.current(board));
+    saveChain.current = queued;
+    void queued.finally(() => {
+      if (saveChain.current === queued) savingRef.current = false;
+    });
+    return queued;
+  };
+  const queueRef = useRef(queueSave);
+  queueRef.current = queueSave;
 
   useEffect(() => {
     if (readOnly) {
@@ -301,58 +425,36 @@ export default function KeepTournamentGoing({
 
     let stop = false;
 
-    const adopt = (board: TournamentState, updatedMs: number) => {
-      saveTournament(board);
-      const repaired = loadTournament() ?? board;
-      seenMsRef.current = updatedMs;
-      markSynced(updatedMs);
-      setTournament(repaired);
-    };
-
-    const pushLocal = async (board: TournamentState) => {
-      setTournament(board);
-      savingRef.current = true;
-      try {
-        const meta = await publishTournament(board);
-        if (!stop) seenMsRef.current = meta.updatedMs;
-      } catch {
-        if (!stop) {
-          setShareNote('Saved on this PC only. Open Tournaments again when the server is reachable.');
-        }
-      } finally {
-        savingRef.current = false;
-      }
-    };
-
     const reconcile = async () => {
       const local = loadTournament();
+      const pending = isPendingSync();
       try {
         const remote = await fetchMyTournament();
         if (stop) return;
         if (!remote) {
-          if (local) await pushLocal(local);
+          if (local) await queueRef.current(local);
           else setTournament(null);
           return;
         }
-        if (!local) {
-          adopt(remote.board, remote.updatedMs);
-          return;
-        }
-        const synced = savedSyncAt();
-        if (!synced) {
-          if (tournamentActivity(local) >= tournamentActivity(remote.board)) await pushLocal(local);
-          else adopt(remote.board, remote.updatedMs);
-          return;
-        }
-        if (remote.updatedMs > synced) adopt(remote.board, remote.updatedMs);
-        else {
+        const known = savedSyncAt();
+        if (pending && local && known > 0 && !serverIsNewer(remote.updatedMs, known)) {
           setTournament(local);
-          seenMsRef.current = synced;
+          seenMsRef.current = known;
+          await queueRef.current(local);
+          return;
         }
+        applyRemoteRef.current(remote.board, remote.updatedMs);
+        setSyncNote(
+          pending && local
+            ? 'The other PC has a newer score. This screen is now showing that board.'
+            : ''
+        );
       } catch {
-        if (!stop) {
-          setTournament(local);
-          seenMsRef.current = savedSyncAt();
+        if (stop) return;
+        setTournament(local);
+        seenMsRef.current = savedSyncAt();
+        if (local) {
+          setSyncNote('Cannot reach the server. This PC is showing its own copy, so the other PC will not match.');
         }
       }
     };
@@ -364,20 +466,34 @@ export default function KeepTournamentGoing({
         const remote = await fetchMyTournament();
         if (stop || savingRef.current) return;
         if (!remote) {
-          if (tournamentRef.current && seenMsRef.current) {
+          if (isPendingSync() && !tournamentRef.current) {
+            markPending(false);
+            seenMsRef.current = 0;
+            return;
+          }
+          if (tournamentRef.current && seenMsRef.current && !isPendingSync()) {
             saveTournament(null);
             seenMsRef.current = 0;
             markSynced(0);
+            markPending(false);
             setTournament(null);
           }
           return;
         }
-        if (remote.updatedMs > seenMsRef.current) {
-          if (stepRef.current !== 'names' && !tournamentRef.current) return;
-          adopt(remote.board, remote.updatedMs);
+        if (isPendingSync() && !serverIsNewer(remote.updatedMs, seenMsRef.current)) {
+          await queueRef.current(tournamentRef.current);
+          return;
+        }
+        if (serverIsNewer(remote.updatedMs, seenMsRef.current)) {
+          const dropped = isPendingSync();
+          markPending(false);
+          applyRemoteRef.current(remote.board, remote.updatedMs);
+          setSyncNote(dropped ? 'The other PC has a newer score. This screen is now showing that board.' : '');
         }
       } catch {
-        // Keep the board already on screen if this refresh fails.
+        if (!stop) {
+          setSyncNote('This PC is not receiving scores from the other PC. Sign in again if this stays.');
+        }
       }
     };
 
@@ -387,9 +503,14 @@ export default function KeepTournamentGoing({
       setReady(true);
     });
     const timer = window.setInterval(() => void tick(), 4000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       stop = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [readOnly, liveBoard]);
 
@@ -409,31 +530,24 @@ export default function KeepTournamentGoing({
     .filter(Boolean).length;
 
   const persist = (next: TournamentState | null) => {
+    tournamentRef.current = next;
     setTournament(next);
     saveTournament(next);
-    savingRef.current = true;
-    const job = next
-      ? publishTournament(next).then((meta) => {
-          seenMsRef.current = meta.updatedMs;
-        })
-      : clearPublishedTournament().then(() => {
-          seenMsRef.current = 0;
-        });
-    void job
-      .catch(() => {
-        setShareNote('Saved on this PC only. The other PC will not see this change until the server accepts it.');
-      })
-      .finally(() => {
-        savingRef.current = false;
-      });
+    markPending(true);
+    void queueSave(next);
   };
 
   const handleShare = async () => {
-    if (!tournament) return;
+    if (!tournamentRef.current) return;
     savingRef.current = true;
     try {
-      const meta = await publishTournament(tournament);
+      await saveChain.current.catch(() => undefined);
+      savingRef.current = true;
+      const current = tournamentRef.current;
+      if (!current) return;
+      const meta = await publishTournament(current, seenMsRef.current);
       seenMsRef.current = meta.updatedMs;
+      setSyncNote('');
       const url = publicScoreUrl();
       try {
         await navigator.clipboard.writeText(url);
@@ -441,7 +555,17 @@ export default function KeepTournamentGoing({
       } catch {
         setShareNote(`Share this link. Anyone can view scores: ${url}`);
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        try {
+          const remote = await fetchMyTournament();
+          if (remote) applyRemote(remote.board, remote.updatedMs);
+        } catch {
+          // The next poll loads the other PC's board.
+        }
+        setSyncNote('The other PC has a newer score. This screen is now showing that board.');
+        return;
+      }
       const existing = savedShareToken();
       setShareNote(
         existing
@@ -577,30 +701,41 @@ export default function KeepTournamentGoing({
   };
 
   const handleWinner = (matchId: string, winnerId: string) => {
-    if (!tournament) return;
-    persist(setMatchWinner(tournament, matchId, winnerId));
+    const current = tournamentRef.current;
+    if (!current) return;
+    persist(setMatchWinner(current, matchId, winnerId));
     setSelectedMatchId(null);
   };
 
-  const selectedMatch =
-    tournament && selectedMatchId ? findMatch(tournament, selectedMatchId) : null;
-  const scoreMatch =
-    selectedMatch?.slotA &&
-    selectedMatch.slotB &&
-    selectedMatch.slotA.label !== 'BYE' &&
-    selectedMatch.slotB.label !== 'BYE'
-      ? selectedMatch
-      : nextMatch;
+  const scoreMatch = tournament ? displayMatch(tournament, selectedMatchId, readOnly) : null;
+
+  const handleSelect = (matchId: string) => {
+    setSelectedMatchId(matchId);
+    if (readOnly) return;
+    const current = tournamentRef.current;
+    if (!current || current.focusMatchId === matchId) return;
+    persist({ ...current, focusMatchId: matchId });
+  };
+
+  const handleStream = (pointsA: number, pointsB: number, ahead: number, remaining: number) => {
+    const current = tournamentRef.current;
+    const match = scoreMatch;
+    if (!current || !match) return;
+    persist(setStreamScore(current, { matchId: match.id, pointsA, pointsB, ahead, remaining }));
+    setShareNote(`Overlay updated. Open ${overlayScoreUrl()}`);
+  };
 
   const handleAddFrame = (scoreA: number, scoreB: number) => {
-    if (!tournament || !scoreMatch) return;
-    persist(addMatchFrame(tournament, scoreMatch.id, scoreA, scoreB));
+    const current = tournamentRef.current;
+    if (!current || !scoreMatch) return;
+    persist(addMatchFrame(current, scoreMatch.id, scoreA, scoreB));
     setSelectedMatchId(scoreMatch.id);
   };
 
   const handleRemoveFrame = (index: number) => {
-    if (!tournament || !scoreMatch) return;
-    persist(removeMatchFrame(tournament, scoreMatch.id, index));
+    const current = tournamentRef.current;
+    if (!current || !scoreMatch) return;
+    persist(removeMatchFrame(current, scoreMatch.id, index));
     setSelectedMatchId(scoreMatch.id);
   };
 
@@ -936,6 +1071,9 @@ export default function KeepTournamentGoing({
         </div>
       </div>
 
+      {syncNote && !readOnly && (
+        <p className="toast-error" style={{ marginBottom: '1rem' }}>{syncNote}</p>
+      )}
       {shareNote && !readOnly && (
         <p className="tournament-hint" style={{ marginBottom: '1rem' }}>{shareNote}</p>
       )}
@@ -965,6 +1103,17 @@ export default function KeepTournamentGoing({
             onRemove={handleRemoveFrame}
             onFinish={(winnerId) => handleWinner(scoreMatch.id, winnerId)}
           />
+          {!readOnly && (
+            <StreamControls
+              key={scoreMatch.id}
+              match={scoreMatch}
+              pointsA={tournament.stream?.matchId === scoreMatch.id ? tournament.stream.pointsA : 0}
+              pointsB={tournament.stream?.matchId === scoreMatch.id ? tournament.stream.pointsB : 0}
+              ahead={tournament.stream?.matchId === scoreMatch.id ? tournament.stream.ahead : 0}
+              remaining={tournament.stream?.matchId === scoreMatch.id ? tournament.stream.remaining : 0}
+              onSave={handleStream}
+            />
+          )}
         </div>
       )}
       </div>
@@ -981,22 +1130,22 @@ export default function KeepTournamentGoing({
                 tone={meta.tone}
                 place={meta.place}
                 selectedId={scoreMatch?.id ?? null}
-                onSelect={setSelectedMatchId}
+                onSelect={handleSelect}
               />
             );
           })}
           <div className="bracket-center">
             <div>
               <p className="bracket-center-label">Semi-final</p>
-              <BracketPair match={leftSemi} tone="neutral" selected={leftSemi.id === scoreMatch?.id} onSelect={setSelectedMatchId} />
+              <BracketPair match={leftSemi} tone="neutral" selected={leftSemi.id === scoreMatch?.id} onSelect={handleSelect} />
             </div>
             <div className="bracket-final">
               <p className="bracket-center-label">Final</p>
-              <BracketPair match={finalMatch} tone="neutral" selected={finalMatch.id === scoreMatch?.id} onSelect={setSelectedMatchId} />
+              <BracketPair match={finalMatch} tone="neutral" selected={finalMatch.id === scoreMatch?.id} onSelect={handleSelect} />
             </div>
             <div>
               <p className="bracket-center-label">Semi-final</p>
-              <BracketPair match={rightSemi} tone="neutral" selected={rightSemi.id === scoreMatch?.id} onSelect={setSelectedMatchId} />
+              <BracketPair match={rightSemi} tone="neutral" selected={rightSemi.id === scoreMatch?.id} onSelect={handleSelect} />
             </div>
           </div>
         </div>
@@ -1031,7 +1180,7 @@ export default function KeepTournamentGoing({
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        onClick={() => setSelectedMatchId(match.id)}
+                        onClick={() => handleSelect(match.id)}
                       >
                         Enter score
                       </button>

@@ -30,9 +30,14 @@ export default function PublicLiveScore() {
 
     void load();
     const timer = window.setInterval(() => void load(), 4000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       stop = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [token]);
 

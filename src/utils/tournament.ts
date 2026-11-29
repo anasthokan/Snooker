@@ -30,6 +30,26 @@ export interface GroupBracket {
   rounds: BracketMatch[][];
 }
 
+export interface StreamScore {
+  matchId: string;
+  pointsA: number;
+  pointsB: number;
+  ahead: number;
+  remaining: number;
+}
+
+export interface OverlayModel {
+  nameA: string;
+  nameB: string;
+  framesA: number;
+  framesB: number;
+  frameNo: number;
+  pointsA: number;
+  pointsB: number;
+  ahead: number;
+  remaining: number;
+}
+
 export interface TournamentState {
   id: string;
   mode: TournamentMode;
@@ -40,6 +60,9 @@ export interface TournamentState {
   format?: 'flat' | 'groups';
   groups?: GroupBracket[];
   finalFour?: BracketMatch[][];
+  stream?: StreamScore;
+  /** Match the cashier is scoring, so the public live screen follows it. */
+  focusMatchId?: string | null;
 }
 
 export const GROUP_META: {
@@ -574,7 +597,13 @@ export function setMatchWinner(
     propagateWinner(targetRounds, target);
     autoAdvanceByes(targetRounds);
     syncFinalFour(groups, finalFour);
-    return { ...tournament, groups, finalFour, championId: resolveChampion(finalFour) };
+    return {
+      ...tournament,
+      groups,
+      finalFour,
+      championId: resolveChampion(finalFour),
+      focusMatchId: matchId,
+    };
   }
 
   const rounds = cloneRounds(tournament.rounds);
@@ -593,7 +622,7 @@ export function setMatchWinner(
   propagateWinner(rounds, target);
   autoAdvanceByes(rounds);
 
-  return { ...tournament, rounds, championId: resolveChampion(rounds) };
+  return { ...tournament, rounds, championId: resolveChampion(rounds), focusMatchId: matchId };
 }
 
 export function getCurrentRoundIndex(tournament: TournamentState): number {
@@ -644,7 +673,7 @@ function withMatch(
         const match = round.find((item) => item.id === matchId);
         if (match) {
           edit(match);
-          return { ...tournament, groups, finalFour };
+          return { ...tournament, groups, finalFour, focusMatchId: matchId };
         }
       }
     }
@@ -656,7 +685,7 @@ function withMatch(
     const match = round.find((item) => item.id === matchId);
     if (match) {
       edit(match);
-      return { ...tournament, rounds };
+      return { ...tournament, rounds, focusMatchId: matchId };
     }
   }
   return tournament;
@@ -704,6 +733,87 @@ export function canPickWinner(match: BracketMatch): boolean {
     match.slotA.label !== 'BYE' &&
     match.slotB.label !== 'BYE'
   );
+}
+
+function firstPlayable(tournament: TournamentState): BracketMatch | null {
+  for (const rounds of bracketRounds(tournament)) {
+    for (const round of rounds) {
+      for (const match of round) {
+        if (match.slotA && match.slotB && match.slotA.label !== 'BYE' && match.slotB.label !== 'BYE') {
+          return match;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function setStreamScore(tournament: TournamentState, score: StreamScore): TournamentState {
+  return { ...tournament, stream: score, focusMatchId: score.matchId };
+}
+
+function playable(match: BracketMatch | null | undefined): match is BracketMatch {
+  return !!(match?.slotA && match.slotB && match.slotA.label !== 'BYE' && match.slotB.label !== 'BYE');
+}
+
+/** Match shown in the score panel. The public screen follows the last scored match, not the first empty one. */
+export function displayMatch(
+  tournament: TournamentState,
+  selectedId: string | null,
+  readOnly: boolean
+): BracketMatch | null {
+  const selected = selectedId ? findMatch(tournament, selectedId) : null;
+  if (playable(selected)) return selected;
+  if (!readOnly) return getNextMatch(tournament);
+  const focused = tournament.focusMatchId ? findMatch(tournament, tournament.focusMatchId) : null;
+  if (playable(focused)) return focused;
+  const streamed = tournament.stream?.matchId ? findMatch(tournament, tournament.stream.matchId) : null;
+  if (playable(streamed)) return streamed;
+  return latestScored(tournament) ?? getNextMatch(tournament);
+}
+
+function latestScored(tournament: TournamentState): BracketMatch | null {
+  let found: BracketMatch | null = null;
+  for (const rounds of bracketRounds(tournament)) {
+    for (const round of rounds) {
+      for (const match of round) {
+        if ((match.frames?.length ?? 0) > 0 && match.slotA && match.slotB) found = match;
+      }
+    }
+  }
+  return found;
+}
+
+export function overlayModel(tournament: TournamentState): OverlayModel | null {
+  const streamed = tournament.stream?.matchId ? findMatch(tournament, tournament.stream.matchId) : null;
+  const next = getNextMatch(tournament);
+  const scored = latestScored(tournament);
+  const nextHasScore = (next?.frames?.length ?? 0) > 0;
+  const match =
+    streamed?.slotA && streamed.slotB
+      ? streamed
+      : nextHasScore
+        ? next
+        : scored ?? next ?? firstPlayable(tournament);
+  if (!match?.slotA || !match.slotB || match.slotA.label === 'BYE' || match.slotB.label === 'BYE') return null;
+
+  const tally = frameTally(match);
+  const frames = match.frames ?? [];
+  const last = frames[frames.length - 1];
+  const live = tournament.stream?.matchId === match.id ? tournament.stream : null;
+  const pointsA = live?.pointsA ?? last?.a ?? 0;
+  const pointsB = live?.pointsB ?? last?.b ?? 0;
+  return {
+    nameA: match.slotA.label,
+    nameB: match.slotB.label,
+    framesA: tally.a,
+    framesB: tally.b,
+    frameNo: Math.max(1, frames.length + (match.winnerId ? 0 : 1)),
+    pointsA,
+    pointsB,
+    ahead: live?.ahead ?? Math.abs(pointsA - pointsB),
+    remaining: live?.remaining ?? 0,
+  };
 }
 
 export function getNextMatch(tournament: TournamentState): BracketMatch | null {

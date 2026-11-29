@@ -1,0 +1,129 @@
+.overlay-page {
+  min-height: 100%;
+  background: transparent;
+  color: #111;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.overlay-sample {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  margin: 0;
+  padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 13px;
+  border-radius: 4px;
+}
+
+.overlay-hud {
+  position: fixed;
+  left: 2.2vw;
+  right: 2.2vw;
+  bottom: 2vh;
+}
+
+.overlay-flags {
+  width: min(280px, 34vw);
+  margin-left: auto;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.overlay-flag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 3px 12px 2px;
+  background: rgba(10, 10, 10, 0.88);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.overlay-flag span {
+  color: #f5c518;
+  font-size: clamp(14px, 1.6vw, 22px);
+}
+
+.overlay-flag strong {
+  font-size: clamp(22px, 2.4vw, 34px);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.overlay-bar {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.6fr) 92px minmax(128px, 160px) 92px minmax(140px, 1.6fr);
+  height: 74px;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45));
+}
+
+.overlay-name {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  background: linear-gradient(#ffe45a, #e0aa00);
+  font-size: clamp(16px, 1.7vw, 28px);
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.overlay-name span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overlay-name--right {
+  justify-content: flex-end;
+}
+
+.overlay-name--right span {
+  text-align: right;
+}
+
+.overlay-points {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  border-left: 3px solid #111;
+  border-right: 3px solid #111;
+  font-size: clamp(28px, 3vw, 44px);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.overlay-frames {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #1d4e9c;
+  color: #fff;
+  font-size: clamp(26px, 2.6vw, 38px);
+  font-weight: 800;
+}
+
+.overlay-frames em {
+  font-style: normal;
+  font-size: 0.82em;
+}
+
+.overlay-arrow {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  border-top: 11px solid transparent;
+  border-bottom: 11px solid transparent;
+  border-left: 16px solid #111;
+}

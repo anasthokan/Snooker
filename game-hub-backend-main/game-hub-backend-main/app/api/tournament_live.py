@@ -4,7 +4,7 @@ import json
 import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -15,12 +15,26 @@ from app.models.tournament_live import TournamentLive
 from app.models.user import User
 from app.schemas.common import SuccessResponse
 
-router = APIRouter(prefix="/tournament-live", tags=["Tournament Live"], dependencies=[RequireCashier])
-public_router = APIRouter(prefix="/public/tournament", tags=["Tournament Live"])
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+router = APIRouter(
+    prefix="/tournament-live",
+    tags=["Tournament Live"],
+    dependencies=[RequireCashier, Depends(_no_store)],
+)
+public_router = APIRouter(
+    prefix="/public/tournament",
+    tags=["Tournament Live"],
+    dependencies=[Depends(_no_store)],
+)
 
 
 class PublishBody(BaseModel):
     board: dict = Field(default_factory=dict)
+    base_updated_at: str | None = None
 
     @field_validator("board")
     @classmethod
@@ -28,6 +42,32 @@ class PublishBody(BaseModel):
         if len(json.dumps(value)) > 500_000:
             raise ValueError("Scoreboard is too large")
         return value
+
+
+def _millis(value: datetime) -> int:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp() * 1000)
+
+
+def _parse_millis(raw: str | None) -> int | None:
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return _millis(parsed)
+
+
+def _conflicts(server_at: datetime | None, base_updated_at: str | None) -> bool:
+    """Another PC saved after this PC last read the board."""
+    if server_at is None or not base_updated_at:
+        return False
+    client_ms = _parse_millis(base_updated_at)
+    if client_ms is None:
+        return False
+    return _millis(server_at) - client_ms > 1500
 
 
 class PublishResult(BaseModel):
@@ -48,6 +88,11 @@ def publish_board(
     current_user: User = Depends(get_current_user),
 ):
     row = db.query(TournamentLive).filter(TournamentLive.tenant_id == current_user.tenant_id).first()
+    if row is not None and _conflicts(row.updated_at, body.base_updated_at):
+        raise HTTPException(
+            status_code=409,
+            detail="The other PC saved a newer score. This screen will load that board.",
+        )
     if row is None:
         row = TournamentLive(
             token=secrets.token_urlsafe(9),
@@ -98,8 +143,14 @@ def read_my_board(
 def clear_board(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    base_updated_at: str | None = None,
 ):
     row = _tenant_board(db, current_user.tenant_id)
+    if row is not None and _conflicts(row.updated_at, base_updated_at):
+        raise HTTPException(
+            status_code=409,
+            detail="The other PC saved a newer score. This screen will load that board.",
+        )
     if row is not None:
         db.delete(row)
         db.commit()
