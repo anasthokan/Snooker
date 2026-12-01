@@ -29,6 +29,7 @@ import {
   isMatchDecided,
   loadTournament,
   matchContext,
+  prepareTournamentBoard,
   removeMatchFrame,
   roundLabel,
   saveTournament,
@@ -43,6 +44,12 @@ import {
   type TournamentState,
 } from '../../utils/tournament';
 import './KeepTournamentGoing.css';
+
+function semiLineup(board: TournamentState | null): string {
+  return (board?.finalFour?.[0] ?? [])
+    .map((match) => [match.slotA?.id ?? '', match.slotB?.id ?? '', match.winnerId ?? ''].join(':'))
+    .join('|');
+}
 
 function matchLabel(match: { slotA: { label: string } | null; slotB: { label: string } | null }) {
   const a = match.slotA?.label ?? 'TBD';
@@ -370,6 +377,9 @@ export default function KeepTournamentGoing({
     markPending(false);
     tournamentRef.current = repaired;
     setTournament(repaired);
+    if (semiLineup(board) !== semiLineup(repaired)) {
+      void queueRef.current(repaired);
+    }
   };
   const applyRemoteRef = useRef(applyRemote);
   applyRemoteRef.current = applyRemote;
@@ -419,7 +429,7 @@ export default function KeepTournamentGoing({
 
   useEffect(() => {
     if (readOnly) {
-      setTournament(liveBoard ?? null);
+      setTournament(liveBoard ? prepareTournamentBoard(liveBoard) : null);
       return;
     }
 
@@ -778,7 +788,7 @@ export default function KeepTournamentGoing({
             <h2>Tournaments</h2>
             <p className="tournament-hint">
               Four groups, like the draw sheet. You choose who goes in each group and who plays whom.
-              Group winners meet in the semi-finals, then the final.
+              Group 2 meets Group 1 in one semi-final, Group 4 meets Group 3 in the other, then the final.
             </p>
           </div>
         </div>

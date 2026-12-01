@@ -224,10 +224,11 @@ function cloneRounds(rounds: BracketMatch[][]): BracketMatch[][] {
   );
 }
 
+/** Top semi: Group 2 vs Group 1. Bottom semi: Group 4 vs Group 3. */
 const SEMI_SLOT: Record<GroupId, { matchIndex: number; slot: 'A' | 'B' }> = {
-  A: { matchIndex: 0, slot: 'A' },
-  D: { matchIndex: 0, slot: 'B' },
-  B: { matchIndex: 1, slot: 'A' },
+  B: { matchIndex: 0, slot: 'A' },
+  A: { matchIndex: 0, slot: 'B' },
+  D: { matchIndex: 1, slot: 'A' },
   C: { matchIndex: 1, slot: 'B' },
 };
 
@@ -847,6 +848,10 @@ export function competitorCountLabel(mode: TournamentMode, playerCount: number):
   if (mode === 'single') return `${playerCount} players`;
   const teams = Math.ceil(playerCount / 2);
   return `${playerCount} players · ${teams} teams`;
+}
+
+export function prepareTournamentBoard(tournament: TournamentState): TournamentState {
+  return repairTournament(tournament);
 }
 
 export function loadTournament(): TournamentState | null {
