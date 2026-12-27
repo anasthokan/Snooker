@@ -49,9 +49,20 @@ def _session_to_response(session, include_duration: bool = True):
         "start_time": session.start_time,
         "end_time": session.end_time,
         "paused_seconds": session.paused_seconds,
+        "paused_at": session.paused_at,
         "status": session.status,
         "total_charge": session.total_charge,
         "duration_seconds": compute_duration_seconds(session) if include_duration else None,
+        "players": [
+            {
+                "id": p.id,
+                "session_id": p.session_id,
+                "name": p.name,
+                "mobile": p.mobile,
+                "membership_id": p.membership_id,
+            }
+            for p in (session.players or [])
+        ],
     }
 
 
@@ -187,9 +198,10 @@ def get_session(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     orders_data = [OrderResponse.model_validate(o) for o in session.orders]
+    payload = _session_to_response(session)
+    payload["players"] = [SessionPlayerResponse.model_validate(p) for p in session.players]
     data = SessionDetailResponse(
-        **(_session_to_response(session)),
-        players=[SessionPlayerResponse.model_validate(p) for p in session.players],
+        **payload,
         orders=orders_data,
     )
     return SuccessResponse(data=data)

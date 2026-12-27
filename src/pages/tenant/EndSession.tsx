@@ -153,7 +153,9 @@ export default function EndSessionPage() {
           payments: splitAmounts.filter((p) => p.amount > 0),
         });
       }
-      await endSession({ session_id: sid });
+      if (session.status !== 'ended') {
+        await endSession({ session_id: sid });
+      }
 
       const completed: CompletedSession = {
         id: String(session.id),

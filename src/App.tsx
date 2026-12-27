@@ -28,7 +28,10 @@ import RoleManagement from './pages/tenant/RoleManagement';
 import Products from './pages/tenant/Products';
 import Customers from './pages/tenant/Customers';
 import CustomerAccounts from './pages/tenant/CustomerAccounts';
+import TableQr from './pages/tenant/TableQr';
 import CustomerPay from './pages/public/CustomerPay';
+import TablePlay from './pages/public/TablePlay';
+import TablePlaySession from './pages/public/TablePlaySession';
 import PublicLiveScore from './pages/public/PublicLiveScore';
 import ScoreOverlay from './pages/public/ScoreOverlay';
 import PaySuccess from './pages/public/PaySuccess';
@@ -52,6 +55,9 @@ export default function App() {
           <Route path="/signup/success" element={<SignupSuccess />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/pay" element={<CustomerPay />} />
+          <Route path="/play/session/:token" element={<TablePlaySession />} />
+          <Route path="/play/:clubKey/:tableKey" element={<TablePlay />} />
+          <Route path="/play/:clubKey" element={<TablePlay />} />
           <Route path="/overlay" element={<ScoreOverlay />} />
           <Route path="/live" element={<PublicLiveScore />} />
           <Route path="/live/:token" element={<PublicLiveScore />} />
@@ -185,6 +191,16 @@ export default function App() {
               <ProtectedRoute allowedRoles={['tenant_owner', 'manager', 'cashier']}>
                 <AppLayout>
                   <GameUnits />
+                </AppLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/tenant/table-qr"
+            element={
+              <ProtectedRoute allowedRoles={['tenant_owner', 'manager', 'cashier']}>
+                <AppLayout>
+                  <TableQr />
                 </AppLayout>
               </ProtectedRoute>
             }

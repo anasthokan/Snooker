@@ -18,6 +18,7 @@ from app.models.payment import Payment
 from app.models.repayment import Repayment
 from app.models.password_reset import PasswordResetToken
 from app.models.tournament_live import TournamentLive
+from app.models.table_booking import TableBooking
 
 __all__ = [
     "Base",
@@ -41,4 +42,5 @@ __all__ = [
     "Repayment",
     "PasswordResetToken",
     "TournamentLive",
+    "TableBooking",
 ]

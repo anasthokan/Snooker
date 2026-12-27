@@ -25,6 +25,7 @@ const tenantNavAll: TenantNavItem[] = [
   { to: '/tenant/overview', label: 'Overview', feature: 'dashboard' },
   { to: '/tenant/game-types', label: 'Game Types' },
   { to: '/tenant/game-units', label: 'Game Units' },
+  { to: '/tenant/table-qr', label: 'Table QR' },
   { to: '/tenant/products', label: 'Products' },
   { to: '/tenant/customers', label: 'Customers' },
   { to: '/tenant/customer-accounts', label: 'Customer Accounts' },

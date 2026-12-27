@@ -35,6 +35,7 @@ export {
   getCustomerAccount as getPortalCustomerAccount,
 } from './customerPortal';
 export type { CustomerPortalConfig, CustomerParlour, CustomerAuthData, CustomerTableItem, CustomerFloorData, CustomerAccountData } from './customerPortal';
+export * from './tablePlay';
 export * from './dashboard';
 export * from './ai';
 export * from './shifts';

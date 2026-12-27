@@ -30,6 +30,7 @@ from app.api.profile import router as profile_router
 from app.api.ai import router as ai_router
 from app.api.tournament_live import public_router as tournament_public_router
 from app.api.tournament_live import router as tournament_live_router
+from app.api.table_play import router as table_play_router
 from app.core.config import get_settings
 from app.middleware.tenant import TenantMiddleware
 from app.services.upload_service import get_upload_root
@@ -49,6 +50,13 @@ origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
 async def lifespan(app: FastAPI):
     """Startup/shutdown lifecycle."""
     logger.info("GameHub Pro API starting")
+    try:
+        from app.core.database import engine
+        from app.models.table_booking import TableBooking
+
+        TableBooking.__table__.create(bind=engine, checkfirst=True)
+    except Exception:
+        logger.exception("Could not ensure table_bookings exists")
     yield
     logger.info("GameHub Pro API shutting down")
 
@@ -91,6 +99,7 @@ app.include_router(profile_router)
 app.include_router(ai_router)
 app.include_router(tournament_live_router)
 app.include_router(tournament_public_router)
+app.include_router(table_play_router)
 
 # Serve uploaded files (tenant logos, profile pictures) at /static/uploads
 _upload_root = get_upload_root()

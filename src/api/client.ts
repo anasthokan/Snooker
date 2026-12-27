@@ -33,7 +33,8 @@ function endSessionAndShowLogin() {
     path.startsWith('/forgot-password') ||
     path.startsWith('/live') ||
     path.startsWith('/overlay') ||
-    path.startsWith('/pay');
+    path.startsWith('/pay') ||
+    path.startsWith('/play');
   let customer = path.startsWith('/customer');
   try {
     const raw = sessionStorage.getItem('gamehub_user');

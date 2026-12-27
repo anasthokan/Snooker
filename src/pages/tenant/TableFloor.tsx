@@ -68,16 +68,36 @@ function tableDisplayName(gameType: GameType, unit: GameUnit) {
   return `${gameType.name} ${unit.name}`;
 }
 
+function formatClock(totalSeconds: number) {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return [h, m, s].map((x) => String(x).padStart(2, '0')).join(':');
+}
+
+function sessionSeconds(session: SessionItem, now: number) {
+  if (!session.started_at) return 0;
+  if (session.status === 'paused' && session.paused_at) {
+    return Math.max(0, Math.floor((new Date(session.paused_at).getTime() - new Date(session.started_at).getTime()) / 1000));
+  }
+  return Math.max(0, Math.floor((now - new Date(session.started_at).getTime()) / 1000));
+}
+
+function currentRate(unit: GameUnit) {
+  const day = new Date().getDay();
+  return day === 0 || day === 6 ? unit.weekendPrice : unit.weekdayPrice;
+}
+
 function statusLabel(status: TableStatus) {
   switch (status) {
     case 'occupied':
-      return 'In Use';
+      return 'In play';
     case 'paused':
       return 'Paused';
     case 'maintenance':
       return 'Maintenance';
     default:
-      return 'Available';
+      return 'Free';
   }
 }
 
@@ -93,6 +113,7 @@ export default function TableFloor() {
   const [detailTable, setDetailTable] = useState<FloorTable | null>(null);
   const [playerName, setPlayerName] = useState('');
   const [starting, setStarting] = useState(false);
+  const [now, setNow] = useState(Date.now());
 
   const load = useCallback(async (background = false) => {
     if (!background) setLoading(true);
@@ -119,8 +140,12 @@ export default function TableFloor() {
 
   useEffect(() => {
     load(false);
-    const interval = setInterval(() => load(true), 30000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => load(true), 5000);
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      clearInterval(interval);
+      clearInterval(tick);
+    };
   }, [load]);
 
   const floorTables = useMemo((): FloorTable[] => {
@@ -194,7 +219,7 @@ export default function TableFloor() {
         <div>
           <h2>Tables</h2>
           <p style={{ margin: '0.35rem 0 0', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-            Click a table to start a session or add canteen orders
+            Green tables are free. Red tables are in play, with a live timer and running bill.
           </p>
         </div>
         <div className="table-floor-filters">
@@ -257,10 +282,22 @@ export default function TableFloor() {
               </div>
               <div className="table-card-meta">
                 <span className="table-card-name">{tableDisplayName(table.gameType, table.unit)}</span>
-                <span className="table-card-type">
-                  <CurrencyIcon />
-                  {table.unit.weekdayPrice}/hr weekday
-                </span>
+                {table.session ? (
+                  <>
+                    <span className="table-live-timer">{formatClock(sessionSeconds(table.session, now))}</span>
+                    <span className="table-live-meta">
+                      {table.session.players?.[0]?.name ?? 'Player'}
+                      {' · '}
+                      <CurrencyIcon />
+                      {((sessionSeconds(table.session, now) / 3600) * currentRate(table.unit)).toFixed(2)}
+                    </span>
+                  </>
+                ) : (
+                  <span className="table-card-type">
+                    <CurrencyIcon />
+                    {table.unit.weekdayPrice}/hr weekday
+                  </span>
+                )}
                 <span className={`table-status-badge table-status-badge--${table.status}`}>
                   {statusLabel(table.status)}
                 </span>
@@ -328,6 +365,16 @@ export default function TableFloor() {
                   }}
                 >
                   View Active Session
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setSelected(null);
+                    navigate(`/tenant/session/${selected.session!.id}/end`);
+                  }}
+                >
+                  STOP / Collect bill
                 </button>
               </div>
             ) : (

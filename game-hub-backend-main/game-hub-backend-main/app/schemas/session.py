@@ -73,6 +73,8 @@ class SessionResponse(BaseModel):
     status: str
     total_charge: Decimal | None
     duration_seconds: int | None = None
+    paused_at: datetime | None = None
+    players: list[SessionPlayerResponse] = []
     model_config = {"from_attributes": True}
 
 

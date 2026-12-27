@@ -3,6 +3,7 @@ import type { GameUnit, UnitStatus } from '../../types';
 import { listGameUnits, listGameTypes, createGameUnit, updateGameUnit, deleteGameUnit } from '../../api';
 import type { GameUnitItem, GameTypeItem } from '../../api/types';
 import { CurrencyIcon } from '../../components/CurrencyIcon';
+import { Link } from 'react-router-dom';
 
 function toGameUnit(item: GameUnitItem): GameUnit {
   return {
@@ -136,7 +137,10 @@ export default function GameUnits() {
     <div>
       <div className="page-header">
         <h2>Game Units</h2>
-        <button type="button" className="btn btn-primary" onClick={openAdd}>Add Unit</button>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <Link to="/tenant/table-qr" className="btn btn-secondary">Table QR codes</Link>
+          <button type="button" className="btn btn-primary" onClick={openAdd}>Add Unit</button>
+        </div>
       </div>
       {error && <div className="toast-error" style={{ marginBottom: '1rem' }}>{error}</div>}
       <div className="table-wrap">
