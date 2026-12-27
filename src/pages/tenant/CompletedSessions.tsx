@@ -27,6 +27,12 @@ function formatDurationMs(startedAt: string | undefined, endedAt: string | undef
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
+function sessionSortTime(s: SessionItem): number {
+  const raw = s.ended_at ?? s.started_at;
+  const t = raw ? new Date(raw).getTime() : 0;
+  return Number.isFinite(t) ? t : 0;
+}
+
 export default function CompletedSessions() {
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [gameTypes, setGameTypes] = useState<GameTypeItem[]>([]);
@@ -94,7 +100,10 @@ export default function CompletedSessions() {
   };
 
   const filteredSessions = useMemo(() => {
-    let list = [...sessions].reverse();
+    let list = [...sessions].sort((a, b) => {
+      const diff = sessionSortTime(b) - sessionSortTime(a);
+      return diff !== 0 ? diff : b.id - a.id;
+    });
     const q = search.trim().toLowerCase();
 
     const resolveGameName = (s: SessionItem) => {
