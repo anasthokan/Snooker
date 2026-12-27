@@ -7,6 +7,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, time, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -27,16 +28,21 @@ CLOSE_HOUR = 23
 ACTIVE_SESSION = ("active", "paused")
 ACTIVE_BOOKING = ("booked", "started")
 START_EARLY_MINUTES = 10
+# CityMall hours follow Saudi Arabia (UTC+3, no daylight saving).
+try:
+    CLUB_TZ = ZoneInfo("Asia/Riyadh")
+except Exception:
+    CLUB_TZ = timezone(timedelta(hours=3))
 
 
 def _now() -> datetime:
-    return datetime.now().astimezone()
+    return datetime.now(CLUB_TZ)
 
 
 def _as_aware(dt: datetime) -> datetime:
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc).astimezone()
-    return dt.astimezone()
+        return dt.replace(tzinfo=timezone.utc).astimezone(CLUB_TZ)
+    return dt.astimezone(CLUB_TZ)
 
 
 def _hour_rate(unit: GameUnit, when: datetime | None = None) -> Decimal:

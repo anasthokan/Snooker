@@ -18,7 +18,12 @@ function formatClock(totalSeconds: number) {
 
 function formatBillTime(iso?: string | null) {
   if (!iso) return '–';
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Riyadh',
+  });
 }
 
 function liveSeconds(state: PlayBookingState, now: number) {

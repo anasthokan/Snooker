@@ -22,6 +22,7 @@ pydantic-settings==2.1.0
 
 # Utilities
 python-dotenv==1.0.1
+tzdata==2025.2
 reportlab==4.2.5
 stripe==11.1.0
 
