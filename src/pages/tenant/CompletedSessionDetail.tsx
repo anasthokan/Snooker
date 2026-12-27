@@ -1,78 +1,152 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import type { CompletedSession } from '../../types';
-import type { SessionItem, OrderItem, ProductItem } from '../../api/types';
-import { getSession, listOrdersBySession, listProducts, calculateBill } from '../../api';
+import type { GameTypeItem, GameUnitItem, OrderItem, ProductItem, SessionItem } from '../../api/types';
+import {
+  calculateBill,
+  getSession,
+  listGameTypes,
+  listGameUnits,
+  listOrdersBySession,
+  listPaymentsBySession,
+  listProducts,
+} from '../../api';
 import { loadCompletedSessions } from './CompletedSessions';
 import { CurrencyIcon } from '../../components/CurrencyIcon';
 
 const VAT_PERCENT = 5;
 
+type PaymentRow = {
+  amount?: number | string;
+  method?: string;
+  status?: string;
+};
+
 function canteenTotalFromOrders(orders: OrderItem[]): number {
   return orders.reduce((sum, o) => sum + Number(o.price) * o.quantity, 0);
+}
+
+function formatDuration(startedAt?: string, endedAt?: string, durationSeconds?: number): string {
+  if (durationSeconds != null && durationSeconds >= 0) {
+    const total = Math.round(durationSeconds);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) return `${h}h ${m}m ${s}s`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+  if (!startedAt || !endedAt) return '–';
+  const mins = Math.max(0, Math.round((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 60000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m} min`;
+}
+
+function asPaymentRows(raw: unknown[] | undefined): PaymentRow[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is PaymentRow => Boolean(item) && typeof item === 'object');
 }
 
 export default function CompletedSessionDetail() {
   const { sessionId } = useParams();
   const navigate = useNavigate();
-  const [session, setSession] = useState<CompletedSession | null>(null);
+  const [localSession, setLocalSession] = useState<CompletedSession | null>(null);
   const [apiSession, setApiSession] = useState<SessionItem | null>(null);
+  const [gameTypes, setGameTypes] = useState<GameTypeItem[]>([]);
+  const [gameUnits, setGameUnits] = useState<GameUnitItem[]>([]);
   const [orders, setOrders] = useState<OrderItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
-  const [bill, setBill] = useState<{ subtotal?: number; vat?: number; discount_amount?: number; total?: number } | null>(null);
+  const [payments, setPayments] = useState<PaymentRow[]>([]);
+  const [bill, setBill] = useState<{
+    subtotal?: number;
+    vat?: number;
+    vat_amount?: number;
+    discount_amount?: number;
+    total?: number;
+    duration_seconds?: number;
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState('');
 
   useEffect(() => {
     if (!sessionId) return;
     const all = loadCompletedSessions();
     const found = all.find((s) => s.id === String(sessionId));
-    setSession(found ?? null);
+    setLocalSession(found ?? null);
   }, [sessionId]);
 
   useEffect(() => {
     async function loadApiData() {
       if (!sessionId) return;
       const id = Number(sessionId);
-      if (Number.isNaN(id)) return;
+      if (Number.isNaN(id)) {
+        setLoading(false);
+        setApiError('Session not found.');
+        return;
+      }
+      setLoading(true);
+      setApiError('');
       try {
-        setApiError('');
-        const [sessRes, ordRes, prodRes] = await Promise.all([
+        const [sessRes, ordRes, prodRes, typesRes, unitsRes, payRes] = await Promise.all([
           getSession(id),
           listOrdersBySession(id),
           listProducts(),
+          listGameTypes(),
+          listGameUnits(),
+          listPaymentsBySession(id).catch(() => ({ data: [] as unknown[] })),
         ]);
-        setApiSession(sessRes.data ?? null);
+        const session = sessRes.data ?? null;
+        setApiSession(session);
         setOrders(ordRes.data ?? []);
         setProducts(prodRes.data ?? []);
+        setGameTypes(typesRes.data ?? []);
+        setGameUnits(unitsRes.data ?? []);
+        setPayments(asPaymentRows(payRes.data));
+
+        if (session) {
+          const discount = localSession?.discount ?? 0;
+          try {
+            const billRes = await calculateBill({
+              session_id: id,
+              vat_percent: VAT_PERCENT,
+              discount_amount: discount,
+            });
+            setBill(billRes.data ?? null);
+          } catch {
+            setBill(null);
+          }
+        } else {
+          setBill(null);
+        }
       } catch (e) {
         setApiSession(null);
         setOrders([]);
         setProducts([]);
+        setPayments([]);
+        setBill(null);
         setApiError(e instanceof Error ? e.message : 'Failed to load session from backend');
+      } finally {
+        setLoading(false);
       }
     }
     void loadApiData();
-  }, [sessionId]);
+  }, [sessionId, localSession?.discount]);
 
-  useEffect(() => {
-    async function loadBill() {
-      if (!sessionId || !session) return;
-      const id = Number(sessionId);
-      if (Number.isNaN(id)) return;
-      try {
-        const res = await calculateBill({
-          session_id: id,
-          vat_percent: VAT_PERCENT,
-          discount_amount: session.discount,
-        });
-        setBill(res.data ?? null);
-      } catch {
-        setBill(null);
-      }
-    }
-    void loadBill();
-  }, [sessionId, session]);
+  const gameTypeName = useMemo(() => {
+    if (apiSession?.game_type_name) return apiSession.game_type_name;
+    const fromTypes = gameTypes.find((g) => g.id === apiSession?.game_type_id);
+    if (fromTypes) return fromTypes.name;
+    return localSession?.gameTypeName || '–';
+  }, [apiSession, gameTypes, localSession]);
+
+  const unitName = useMemo(() => {
+    if (apiSession?.game_unit_name) return apiSession.game_unit_name;
+    const fromUnits = gameUnits.find((u) => u.id === apiSession?.game_unit_id);
+    if (fromUnits) return fromUnits.unit_name;
+    return localSession?.unitName || '–';
+  }, [apiSession, gameUnits, localSession]);
 
   if (!sessionId) {
     return (
@@ -85,10 +159,26 @@ export default function CompletedSessionDetail() {
     );
   }
 
-  if (!session) {
+  if (loading) {
     return (
       <div>
-        <p>Details for this completed session are not available. It may have been ended outside this app or cleared from local storage.</p>
+        <div className="page-header">
+          <h2>Session #{sessionId} Summary</h2>
+          <button type="button" className="btn btn-secondary" onClick={() => navigate('/tenant/completed-sessions')}>
+            ← Back to Completed Sessions
+          </button>
+        </div>
+        <div className="kpi-card" style={{ padding: '2rem', textAlign: 'center' }}>
+          Loading…
+        </div>
+      </div>
+    );
+  }
+
+  if (!apiSession && !localSession) {
+    return (
+      <div>
+        <p>{apiError || 'Details for this completed session are not available.'}</p>
         <button type="button" className="btn btn-primary" onClick={() => navigate('/tenant/completed-sessions')}>
           Back to Completed Sessions
         </button>
@@ -96,52 +186,80 @@ export default function CompletedSessionDetail() {
     );
   }
 
-  const startedLabel = format(new Date(session.startedAt), 'dd MMM yyyy, HH:mm');
-  const endedLabel = format(new Date(session.endedAt), 'dd MMM yyyy, HH:mm');
+  const startedAt = apiSession?.started_at ?? localSession?.startedAt;
+  const endedAt = apiSession?.ended_at ?? localSession?.endedAt;
+  const startedLabel = startedAt ? format(new Date(startedAt), 'dd MMM yyyy, HH:mm') : '–';
+  const endedLabel = endedAt ? format(new Date(endedAt), 'dd MMM yyyy, HH:mm') : '–';
+  const playerCount = apiSession?.players?.length ?? localSession?.playerCount ?? 0;
+  const playerNames = apiSession?.players?.map((p) => p.name).filter(Boolean).join(', ');
 
   const productMap = Object.fromEntries(products.map((p) => [p.id, p]));
   const apiCanteenTotal = canteenTotalFromOrders(orders);
-  const canteenTotal = orders.length > 0 ? apiCanteenTotal : session.canteenTotal;
+  const canteenTotal = orders.length > 0 ? apiCanteenTotal : (localSession?.canteenTotal ?? 0);
 
-  const subtotal = session.gameCharge + canteenTotal;
-  const vatFromApi = bill?.vat;
+  const gameCharge = bill?.subtotal != null ? Number(bill.subtotal) - canteenTotal : (localSession?.gameCharge ?? 0);
+  const displayGameCharge = gameCharge >= 0 ? gameCharge : (bill?.subtotal ?? localSession?.gameCharge ?? 0);
+  const vatFromApi = bill?.vat_amount ?? bill?.vat;
   const vatDisplay =
-    vatFromApi != null && vatFromApi > 0
+    vatFromApi != null
       ? vatFromApi
-      : session.vat > 0
-        ? session.vat
-        : Math.round(subtotal * (VAT_PERCENT / 100) * 100) / 100;
+      : localSession?.vat != null && localSession.vat > 0
+        ? localSession.vat
+        : Math.round(((displayGameCharge + canteenTotal) * (VAT_PERCENT / 100)) * 100) / 100;
+  const discount = bill?.discount_amount ?? localSession?.discount ?? 0;
+  const totalAmount = bill?.total ?? localSession?.totalAmount ?? displayGameCharge + canteenTotal + Number(vatDisplay) - discount;
+
+  const paid = payments.length > 0;
+  const paymentMethods = payments
+    .map((p) => p.method)
+    .filter((m): m is string => Boolean(m));
+  const paymentLabel = paid
+    ? paymentMethods.length > 0
+      ? `Paid — ${paymentMethods.join(', ')}`
+      : 'Paid'
+    : localSession
+      ? `${localSession.paymentMode === 'single' ? 'Single payment' : 'Split payment'} — ${localSession.paymentMethod}`
+      : 'Unpaid — collect at the counter';
 
   return (
     <div>
       <div className="page-header">
-        <h2>Session #{session.id} Summary</h2>
-        <button type="button" className="btn btn-secondary" onClick={() => navigate('/tenant/completed-sessions')}>
-          ← Back to Completed Sessions
-        </button>
+        <h2>Session #{sessionId} Summary</h2>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          {!paid && apiSession && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => navigate(`/tenant/session/${sessionId}/end`)}
+            >
+              Collect bill
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={() => navigate('/tenant/completed-sessions')}>
+            ← Back to Completed Sessions
+          </button>
+        </div>
       </div>
       <div className="kpi-card" style={{ padding: '1.5rem', maxWidth: 640 }}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', rowGap: '0.75rem', columnGap: '2rem' }}>
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Game</div>
-            <div>{session.gameTypeName}</div>
+            <div>{gameTypeName}</div>
           </div>
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Unit</div>
-            <div>{session.unitName}</div>
+            <div>{unitName}</div>
           </div>
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Players</div>
             <div>
-              {session.playerCount}
-              {apiSession?.players && apiSession.players.length > 0
-                ? ` (${apiSession.players.map((p) => p.name).join(', ')})`
-                : ''}
+              {playerCount}
+              {playerNames ? ` (${playerNames})` : ''}
             </div>
           </div>
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Duration</div>
-            <div>{session.durationMinutes} min</div>
+            <div>{formatDuration(startedAt, endedAt, bill?.duration_seconds)}</div>
           </div>
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Started</div>
@@ -160,7 +278,7 @@ export default function CompletedSessionDetail() {
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Game charge</div>
             <div>
               <CurrencyIcon />
-              {session.gameCharge}
+              {displayGameCharge}
             </div>
           </div>
           <div>
@@ -181,21 +299,19 @@ export default function CompletedSessionDetail() {
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Discount</div>
             <div>
               <CurrencyIcon />
-              {session.discount}
+              {discount}
             </div>
           </div>
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Total amount</div>
             <div style={{ fontSize: '1.25rem', fontWeight: 700 }}>
               <CurrencyIcon />
-              {session.totalAmount}
+              {totalAmount}
             </div>
           </div>
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Payment</div>
-            <div>
-              {session.paymentMode === 'single' ? 'Single payment' : 'Split payment'} — {session.paymentMethod}
-            </div>
+            <div>{paymentLabel}</div>
           </div>
         </div>
 
@@ -245,9 +361,6 @@ export default function CompletedSessionDetail() {
           {apiError}
         </div>
       )}
-
-      {/* No raw JSON shown – only business-friendly summary above */}
     </div>
   );
 }
-
