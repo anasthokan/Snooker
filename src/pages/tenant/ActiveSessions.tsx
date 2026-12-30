@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { ActiveSession } from '../../types';
 import { listSessions, listGameTypes, listGameUnits, pauseSession, resumeSession, ApiError } from '../../api';
-import type { SessionItem, GameTypeItem, GameUnitItem } from '../../api/types';
+import type { SessionItem, GameTypeItem, GameUnitItem, SessionTimerActionResult } from '../../api/types';
+import { sessionElapsedSeconds } from '../../utils/sessionTimer';
 
 function formatTime(totalSeconds: number) {
   const h = Math.floor(totalSeconds / 3600);
@@ -35,15 +36,20 @@ function toActiveSession(
     players,
     startedAt,
     pausedAt: s.paused_at ?? undefined,
-    isPaused: !!s.paused_at,
+    pausedSeconds: s.paused_seconds ?? 0,
+    durationSeconds: s.duration_seconds ?? undefined,
+    isPaused: s.status === 'paused' || !!s.paused_at,
   };
 }
 
-function getPausedElapsedSeconds(session: ActiveSession): number {
-  if (!session.isPaused || !session.pausedAt) return 0;
-  const start = new Date(session.startedAt).getTime();
-  const paused = new Date(session.pausedAt).getTime();
-  return Math.max(0, Math.floor((paused - start) / 1000));
+function sessionTimerFields(session: ActiveSession) {
+  return {
+    started_at: session.startedAt,
+    paused_at: session.pausedAt,
+    paused_seconds: session.pausedSeconds,
+    duration_seconds: session.durationSeconds,
+    status: session.isPaused ? 'paused' : 'active',
+  };
 }
 
 function SessionCard({
@@ -51,41 +57,77 @@ function SessionCard({
   onPauseResume,
 }: {
   session: ActiveSession;
-  onPauseResume: (action: 'pause' | 'resume') => Promise<void>;
+  onPauseResume: (action: 'pause' | 'resume') => Promise<SessionTimerActionResult | undefined>;
 }) {
-  const [isPaused, setPaused] = useState(session.isPaused);
-  const [pausedAtSeconds, setPausedAtSeconds] = useState(() => getPausedElapsedSeconds(session));
-  const [effectiveStartMs, setEffectiveStartMs] = useState(() => new Date(session.startedAt).getTime());
-  const [displaySeconds, setDisplaySeconds] = useState(() =>
-    session.isPaused ? getPausedElapsedSeconds(session) : Math.floor((Date.now() - new Date(session.startedAt).getTime()) / 1000)
-  );
+  const [timer, setTimer] = useState(session);
+  const [now, setNow] = useState(Date.now());
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState('');
+  const pendingPaused = useRef<boolean | null>(null);
+  const displaySeconds = sessionElapsedSeconds(sessionTimerFields(timer), now);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (isPaused) setDisplaySeconds(pausedAtSeconds);
-      else setDisplaySeconds(Math.floor((Date.now() - effectiveStartMs) / 1000));
-    }, 1000);
+    if (loading) return;
+    if (pendingPaused.current !== null) {
+      if (session.isPaused === pendingPaused.current) {
+        pendingPaused.current = null;
+        setTimer(session);
+      }
+      return;
+    }
+    setTimer(session);
+  }, [session, loading]);
+
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(interval);
-  }, [isPaused, pausedAtSeconds, effectiveStartMs]);
+  }, []);
 
   const handleToggle = async () => {
     if (loading) return;
     setLoading(true);
     setActionError('');
+    const elapsedNow = sessionElapsedSeconds(sessionTimerFields(timer), Date.now());
+    const wasPaused = timer.isPaused;
+    const previous = timer;
     try {
-      await onPauseResume(isPaused ? 'resume' : 'pause');
-      if (isPaused) {
-        setEffectiveStartMs(Date.now() - pausedAtSeconds * 1000);
-        setPaused(false);
+      if (!wasPaused) {
+        setTimer((current) => ({
+          ...current,
+          isPaused: true,
+          pausedAt: new Date().toISOString(),
+          durationSeconds: elapsedNow,
+        }));
+      }
+      const result = await onPauseResume(wasPaused ? 'resume' : 'pause');
+      const serverSeconds =
+        typeof result?.duration_seconds === 'number' ? Math.max(0, result.duration_seconds) : elapsedNow;
+      pendingPaused.current = !wasPaused;
+      if (wasPaused) {
+        const startMs = new Date(timer.startedAt).getTime();
+        const pausedSeconds =
+          typeof result?.paused_seconds === 'number'
+            ? Math.max(0, result.paused_seconds)
+            : Math.max(0, Math.floor((Date.now() - startMs) / 1000) - serverSeconds);
+        setTimer((current) => ({
+          ...current,
+          isPaused: false,
+          pausedAt: undefined,
+          pausedSeconds,
+          durationSeconds: serverSeconds,
+        }));
       } else {
-        const elapsed = Math.floor((Date.now() - effectiveStartMs) / 1000);
-        setPausedAtSeconds(elapsed);
-        setDisplaySeconds(elapsed);
-        setPaused(true);
+        setTimer((current) => ({
+          ...current,
+          isPaused: true,
+          pausedAt: result?.paused_at ?? current.pausedAt ?? new Date().toISOString(),
+          pausedSeconds: result?.paused_seconds ?? current.pausedSeconds,
+          durationSeconds: serverSeconds,
+        }));
       }
     } catch (e) {
+      pendingPaused.current = null;
+      setTimer(previous);
       const msg =
         e instanceof ApiError && e.body != null && typeof e.body === 'object' && 'detail' in (e.body as object)
           ? String((e.body as { detail: unknown }).detail)
@@ -112,7 +154,7 @@ function SessionCard({
         )}
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-secondary" onClick={handleToggle} disabled={loading}>
-            {isPaused ? 'Resume' : 'Pause'}
+            {timer.isPaused ? 'Resume' : 'Pause'}
           </button>
           <Link to={`/tenant/session/${session.id}/canteen`} className="btn btn-ghost">Add Canteen</Link>
           <Link to={`/tenant/session/${session.id}/end`} className="btn btn-primary">End Session</Link>
@@ -135,8 +177,8 @@ export default function ActiveSessions() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (background = false) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       const [sessRes, typesRes, unitsRes] = await Promise.all([
@@ -155,14 +197,16 @@ export default function ActiveSessions() {
       setSessions(list);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load sessions');
-      setSessions([]);
+      if (!background) setSessions([]);
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     load();
+    const interval = setInterval(() => load(true), 3000);
+    return () => clearInterval(interval);
   }, [load]);
 
   const handlePauseResume = useCallback(async (sessionId: string, action: 'pause' | 'resume') => {
@@ -170,12 +214,24 @@ export default function ActiveSessions() {
     if (!session) return;
     const id = Number(sessionId);
     if (!Number.isInteger(id) || id < 1) return;
-    if (action === 'resume') {
-      await resumeSession({ session_id: id });
-    } else {
-      await pauseSession({ session_id: id });
-    }
-    // Don't reload list here so SessionCard keeps timer state (pause = stop tick, resume = continue from frozen time)
+    const res = action === 'resume'
+      ? await resumeSession({ session_id: id })
+      : await pauseSession({ session_id: id });
+    const result = res.data;
+    setSessions((current) =>
+      current.map((item) => {
+        if (item.id !== sessionId) return item;
+        const paused = action === 'pause' || result?.status === 'paused';
+        return {
+          ...item,
+          isPaused: paused,
+          pausedAt: paused ? (result?.paused_at ?? new Date().toISOString()) : undefined,
+          pausedSeconds: result?.paused_seconds ?? item.pausedSeconds,
+          durationSeconds: result?.duration_seconds ?? item.durationSeconds,
+        };
+      })
+    );
+    return result;
   }, [sessions]);
 
   return (

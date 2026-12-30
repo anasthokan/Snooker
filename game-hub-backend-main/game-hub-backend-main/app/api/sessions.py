@@ -52,6 +52,7 @@ def _session_to_response(session, include_duration: bool = True):
         "paused_at": session.paused_at,
         "status": session.status,
         "total_charge": session.total_charge,
+        "split_player_count": session.split_player_count,
         "duration_seconds": compute_duration_seconds(session) if include_duration else None,
         "players": [
             {
@@ -135,7 +136,17 @@ def session_pause(
         session = pause_session(db, body.session_id, current_user.tenant_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return SuccessResponse(data={"session_id": session.id, "status": session.status}, message="Session paused")
+    return SuccessResponse(
+        data={
+            "session_id": session.id,
+            "status": session.status,
+            "paused_at": session.paused_at,
+            "paused_seconds": session.paused_seconds,
+            "start_time": session.start_time,
+            "duration_seconds": compute_duration_seconds(session),
+        },
+        message="Session paused",
+    )
 
 
 @router.post("/resume", response_model=SuccessResponse[dict])
@@ -148,7 +159,17 @@ def session_resume(
         session = resume_session(db, body.session_id, current_user.tenant_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return SuccessResponse(data={"session_id": session.id, "status": session.status}, message="Session resumed")
+    return SuccessResponse(
+        data={
+            "session_id": session.id,
+            "status": session.status,
+            "paused_at": session.paused_at,
+            "paused_seconds": session.paused_seconds,
+            "start_time": session.start_time,
+            "duration_seconds": compute_duration_seconds(session),
+        },
+        message="Session resumed",
+    )
 
 
 @router.post("/end", response_model=SuccessResponse[dict])

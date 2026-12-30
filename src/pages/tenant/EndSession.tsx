@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import type { PaymentMethod, CompletedSession } from '../../types';
-import { getSession, calculateBill, createPayment, splitPayment, endSession, fetchBillPdf, listCustomers } from '../../api';
+import { getSession, calculateBill, createPayment, splitPayment, endSession, fetchBillPdf, listCustomers, splitStaffSession } from '../../api';
 import { getPayConfig } from '../../api/publicPay';
 import type { CustomerItem } from '../../api/types';
 import type { SessionItem } from '../../api/types';
@@ -10,6 +10,7 @@ import MoyasarCheckout from '../../components/MoyasarCheckout';
 import { STORAGE_KEY, loadCompletedSessions } from './CompletedSessions';
 import { CurrencyIcon } from '../../components/CurrencyIcon';
 import { generateReceiptPdf } from '../../utils/receiptPdf';
+import { playersPayLabel, splitBillAmount } from '../../utils/billSplit';
 
 function formatDuration(ms: number) {
   const s = Math.floor(ms / 1000);
@@ -24,9 +25,13 @@ export default function EndSessionPage() {
   const { user } = useAuth();
   const tenantId = user?.tenantId ? Number(user.tenantId) : null;
   const [session, setSession] = useState<SessionItem | null>(null);
-  const [bill, setBill] = useState<{ subtotal?: number; vat?: number; vat_amount?: number; discount_amount?: number; total?: number } | null>(null);
+  const [bill, setBill] = useState<{ subtotal?: number; vat?: number; vat_amount?: number; discount_amount?: number; total?: number; rate_used?: number; game_charge?: number; canteen_charge?: number; duration_seconds?: number } | null>(null);
   const [vatPercent] = useState(15);
   const [discountAmount, setDiscountAmount] = useState(0);
+  const [hourlyRate, setHourlyRate] = useState<number | ''>('');
+  const [rateReady, setRateReady] = useState(false);
+  const [playerCount, setPlayerCount] = useState<number | ''>('');
+  const [splitSaved, setSplitSaved] = useState(false);
   const [paymentMode, setPaymentMode] = useState<'single' | 'split'>('single');
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [creditCustomerId, setCreditCustomerId] = useState<number | ''>('');
@@ -48,6 +53,10 @@ export default function EndSessionPage() {
     try {
       const res = await getSession(id);
       setSession(res.data ?? null);
+      if (res.data?.split_player_count) {
+        setPlayerCount(res.data.split_player_count);
+        setSplitSaved(true);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load session');
       setSession(null);
@@ -63,17 +72,23 @@ export default function EndSessionPage() {
   const loadBill = useCallback(async () => {
     if (!sessionId || !session) return;
     const id = Number(sessionId);
+    if (rateReady && hourlyRate === '') return;
     try {
       const res = await calculateBill({
         session_id: id,
         vat_percent: vatPercent,
         discount_amount: discountAmount,
+        ...(rateReady && hourlyRate !== '' ? { hourly_rate: Number(hourlyRate) } : {}),
       });
       setBill(res.data ?? null);
+      if (!rateReady && res.data?.rate_used != null) {
+        setHourlyRate(Number(res.data.rate_used));
+        setRateReady(true);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to calculate bill');
     }
-  }, [sessionId, session, vatPercent, discountAmount]);
+  }, [sessionId, session, vatPercent, discountAmount, hourlyRate, rateReady]);
 
   useEffect(() => {
     if (session) void loadBill();
@@ -121,8 +136,27 @@ export default function EndSessionPage() {
 
   const sid = Number(sessionId);
   const startedAt = session.started_at ? new Date(session.started_at).getTime() : Date.now();
-  const durationMs = Date.now() - startedAt;
+  const endedAt = session.ended_at ? new Date(session.ended_at).getTime() : Date.now();
+  const durationMs = bill?.duration_seconds != null ? bill.duration_seconds * 1000 : Math.max(0, endedAt - startedAt);
   const total = bill?.total ?? 0;
+  const splitCount = typeof playerCount === 'number' && playerCount >= 1 ? playerCount : 0;
+  const split = splitCount ? splitBillAmount(Number(total), splitCount) : null;
+
+  const savePlayerCount = async () => {
+    if (!sessionId) return;
+    const count = Number(playerCount);
+    if (!Number.isInteger(count) || count < 1 || count > 20) {
+      setError('Enter how many players played, from 1 to 20');
+      return;
+    }
+    setError('');
+    try {
+      await splitStaffSession(Number(sessionId), count);
+      setSplitSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save player count');
+    }
+  };
 
   const handleConfirm = async () => {
     setSubmitting(true);
@@ -231,6 +265,34 @@ export default function EndSessionPage() {
         <div style={{ marginBottom: '1rem' }}>
           <strong>Duration:</strong> {formatDuration(durationMs)}
         </div>
+        <div className="form-group">
+          <label className="form-label">Hourly rate</label>
+          <input
+            type="number"
+            className="form-input"
+            value={hourlyRate}
+            onChange={(e) => {
+              const next = e.target.value;
+              setHourlyRate(next === '' ? '' : Number(next));
+              setRateReady(true);
+            }}
+            min={0}
+            step="0.01"
+          />
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '0.35rem 0 0' }}>
+            Change this to apply a discount or special rate for this customer.
+          </p>
+        </div>
+        <div style={{ marginBottom: '1rem' }}>
+          <strong>Table charge:</strong>{' '}
+          <CurrencyIcon />
+          {bill?.game_charge ?? 0}
+        </div>
+        <div style={{ marginBottom: '1rem' }}>
+          <strong>Canteen:</strong>{' '}
+          <CurrencyIcon />
+          {bill?.canteen_charge ?? canteenTotal}
+        </div>
         <div style={{ marginBottom: '1rem' }}>
           <strong>Subtotal:</strong>{' '}
           <CurrencyIcon />
@@ -256,6 +318,50 @@ export default function EndSessionPage() {
           <CurrencyIcon />
           {total}
         </div>
+        <div className="form-group">
+          <label className="form-label">How many players played?</label>
+          <input
+            type="number"
+            className="form-input"
+            value={playerCount}
+            onChange={(e) => {
+              const next = e.target.value;
+              setPlayerCount(next === '' ? '' : Number(next));
+              setSplitSaved(false);
+            }}
+            min={1}
+            max={20}
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ marginTop: '0.6rem' }}
+            onClick={() => void savePlayerCount()}
+          >
+            {splitSaved ? 'Player count saved' : 'Show per head cost'}
+          </button>
+        </div>
+        {split && (
+          <div style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem' }}>
+            {split.playersPayingHigh > 0 && split.playersPayingLow > 0 ? (
+              <>
+                <div>
+                  {playersPayLabel(split.playersPayingLow)} <CurrencyIcon />
+                  {split.perHeadLow.toFixed(2)}
+                </div>
+                <div>
+                  {playersPayLabel(split.playersPayingHigh)} <CurrencyIcon />
+                  {split.perHeadHigh.toFixed(2)}
+                </div>
+              </>
+            ) : (
+              <>
+                Per head cost: <CurrencyIcon />
+                {split.perHeadLow.toFixed(2)}
+              </>
+            )}
+          </div>
+        )}
         <div className="form-group">
           <label className="form-label">Payment</label>
           <select className="form-input" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value as 'single' | 'split')}>

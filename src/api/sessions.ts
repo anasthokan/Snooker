@@ -5,6 +5,7 @@ import type {
   StartSessionWithPlayersRequest,
   AddPlayerRequest,
   PauseResumeEndRequest,
+  SessionTimerActionResult,
 } from './types';
 
 function normalizeSession(raw: any): SessionItem {
@@ -16,10 +17,13 @@ function normalizeSession(raw: any): SessionItem {
     started_at: raw.started_at ?? raw.start_time,
     ended_at: raw.ended_at ?? raw.end_time,
     paused_at: raw.paused_at ?? raw.pause_time ?? null,
+    paused_seconds: raw.paused_seconds ?? 0,
+    duration_seconds: raw.duration_seconds ?? null,
     game_type_name: raw.game_type_name,
     game_unit_name: raw.game_unit_name,
     players: raw.players,
     orders: raw.orders,
+    split_player_count: raw.split_player_count ?? null,
   };
 }
 
@@ -53,11 +57,11 @@ export async function addPlayer(payload: AddPlayerRequest) {
 }
 
 export async function pauseSession(payload: PauseResumeEndRequest) {
-  return api.post<{ data?: SessionItem }>('/sessions/pause', payload);
+  return api.post<{ data?: SessionTimerActionResult }>('/sessions/pause', payload);
 }
 
 export async function resumeSession(payload: PauseResumeEndRequest) {
-  return api.post<{ data?: SessionItem }>('/sessions/resume', payload);
+  return api.post<{ data?: SessionTimerActionResult }>('/sessions/resume', payload);
 }
 
 export async function endSession(payload: PauseResumeEndRequest) {

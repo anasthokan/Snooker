@@ -13,11 +13,17 @@ from sqlalchemy.orm import Session
 
 from app.models.game_type import GameType
 from app.models.game_unit import GameUnit
+from app.models.order import PlayerOrder
+from app.models.product import Product
 from app.models.session import Session as SessionModel
+from app.models.session import SessionPlayer
 from app.models.table_booking import TableBooking
 from app.models.tenant import Tenant
-from app.services.billing_service_1 import calculate_bill
+from app.services.billing_service_1 import PLAY_VAT_PERCENT, calculate_bill, split_bill_amount
+from app.services.order_service import create_order, delete_order, merge_duplicate_orders
+from app.services.product_service import list_products
 from app.services.session_engine import (
+    add_player_to_session,
     compute_duration_seconds,
     end_session,
     start_session_with_players,
@@ -354,6 +360,9 @@ def create_booking(
     db.add(booking)
     db.commit()
     db.refresh(booking)
+    # Walk-in QR play: start the timer as soon as the player confirms.
+    if start_now:
+        return start_booking(db, booking.token)
     return get_booking_state(db, booking.token)
 
 
@@ -390,18 +399,25 @@ def get_booking_state(db: Session, token: str) -> dict:
     duration_seconds = 0
     game_charge = Decimal("0")
     rate = _hour_rate(unit, _as_aware(booking.slot_start))
+    if session and getattr(session, "hourly_rate_override", None) is not None:
+        rate = Decimal(str(session.hourly_rate_override))
     bill = None
     if session:
         duration_seconds = compute_duration_seconds(session)
         hours = Decimal(duration_seconds) / Decimal("3600")
         game_charge = (hours * rate).quantize(Decimal("0.01"))
         if session.status == "ended":
-            bill = calculate_bill(db, session.id, booking.tenant_id, vat_percent=Decimal("0"))
+            bill = calculate_bill(db, session.id, booking.tenant_id, vat_percent=PLAY_VAT_PERCENT)
             game_charge = Decimal(str(bill["game_charge"]))
             duration_seconds = int(bill["duration_seconds"])
+            rate = Decimal(str(bill["rate_used"]))
 
     started_at = session.start_time.isoformat() if session and session.start_time else None
     ended_at = session.end_time.isoformat() if session and session.end_time else None
+    orders = _play_orders(db, session) if session else []
+    canteen_charge = float(bill["canteen_charge"]) if bill else round(sum(item["line_total"] for item in orders), 2)
+    if session and session.status != "ended":
+        game_charge = (Decimal(duration_seconds) / Decimal("3600") * rate).quantize(Decimal("0.01"))
     return {
         "token": booking.token,
         "status": booking.status,
@@ -412,6 +428,10 @@ def get_booking_state(db: Session, token: str) -> dict:
         "game_type_name": game_type.name,
         "player_name": booking.player_name,
         "player_mobile": booking.player_mobile,
+        "players": [
+            {"id": p.id, "name": p.name}
+            for p in ((session.players if session else None) or [])
+        ],
         "slot_start": _as_aware(booking.slot_start).isoformat(),
         "slot_end": _as_aware(booking.slot_end).isoformat(),
         "slot_label": _as_aware(booking.slot_start).strftime("%H:%M"),
@@ -422,8 +442,26 @@ def get_booking_state(db: Session, token: str) -> dict:
         "started_at": started_at,
         "ended_at": ended_at,
         "duration_seconds": duration_seconds,
+        "paused_seconds": int(session.paused_seconds or 0) if session else 0,
+        "paused_at": session.paused_at.isoformat() if session and session.paused_at else None,
         "game_charge": float(game_charge),
+        "canteen_charge": canteen_charge,
+        "orders": orders,
         "paused": bool(session and (session.status == "paused" or session.paused_at)),
+        "vat_percent": float(PLAY_VAT_PERCENT),
+        "vat_amount": float(bill["vat_amount"]) if bill else float(((game_charge + Decimal(str(canteen_charge))) * PLAY_VAT_PERCENT / Decimal("100")).quantize(Decimal("0.01"))),
+        "subtotal": float(bill["subtotal"]) if bill else float(game_charge) + canteen_charge,
+        "split_player_count": int(session.split_player_count) if session and session.split_player_count else None,
+        **_split_fields(
+            float(bill["total"]) if bill else float(
+                (
+                    game_charge
+                    + Decimal(str(canteen_charge))
+                    + ((game_charge + Decimal(str(canteen_charge))) * PLAY_VAT_PERCENT / Decimal("100"))
+                ).quantize(Decimal("0.01"))
+            ),
+            session.split_player_count if session else None,
+        ),
         "bill": None
         if not bill
         else {
@@ -433,8 +471,55 @@ def get_booking_state(db: Session, token: str) -> dict:
             "hourly_rate": float(bill["rate_used"]),
             "game_charge": float(bill["game_charge"]),
             "canteen_charge": float(bill["canteen_charge"]),
+            "subtotal": float(bill["subtotal"]),
+            "vat_percent": float(bill["vat_percent"]),
+            "vat_amount": float(bill["vat_amount"]),
             "total": float(bill["total"]),
+            "orders": orders,
+            "split_player_count": int(session.split_player_count) if session and session.split_player_count else None,
+            **_split_fields(float(bill["total"]), session.split_player_count if session else None),
         },
+    }
+
+
+def _split_fields(total: float, player_count: int | None) -> dict:
+    split = split_bill_amount(total, player_count)
+    if not split:
+        return {
+            "per_head_cost": None,
+            "per_head_low": None,
+            "per_head_high": None,
+            "players_paying_low": None,
+            "players_paying_high": None,
+        }
+    return split
+
+
+def set_split_player_count(db: Session, token: str, player_count: int) -> dict:
+    booking = _booking_by_token(db, token)
+    if booking.status != "completed" or not booking.session_id:
+        raise ValueError("Stop the table before splitting the bill")
+    if player_count < 1 or player_count > 20:
+        raise ValueError("Enter how many players played, from 1 to 20")
+    session = db.query(SessionModel).filter(SessionModel.id == booking.session_id).first()
+    if not session:
+        raise ValueError("Session not found")
+    session.split_player_count = player_count
+    db.commit()
+    return get_booking_state(db, token)
+
+
+def set_session_split_player_count(db: Session, session_id: int, tenant_id: int, player_count: int) -> dict:
+    if player_count < 1 or player_count > 20:
+        raise ValueError("Enter how many players played, from 1 to 20")
+    session = db.query(SessionModel).filter(SessionModel.id == session_id, SessionModel.tenant_id == tenant_id).first()
+    if not session:
+        raise ValueError("Session not found")
+    session.split_player_count = player_count
+    db.commit()
+    return {
+        "session_id": session.id,
+        "split_player_count": player_count,
     }
 
 
@@ -445,8 +530,8 @@ def start_booking(db: Session, token: str) -> dict:
     if booking.status != "booked":
         raise ValueError("This booking cannot be started")
     session = _active_session(db, booking.tenant_id, booking.game_unit_id)
-    if not _can_start(booking, session):
-        raise ValueError("You can start this table from 10 minutes before your slot")
+    if session is not None:
+        raise ValueError("This table is already in use")
     started = start_session_with_players(
         db,
         booking.tenant_id,
@@ -460,6 +545,118 @@ def start_booking(db: Session, token: str) -> dict:
     return get_booking_state(db, token)
 
 
+def _play_orders(db: Session, session: SessionModel) -> list[dict]:
+    merge_duplicate_orders(db, session.id)
+    players = {p.id: p.name for p in (session.players or [])}
+    products = {
+        p.id: p.name
+        for p in db.query(Product).filter(Product.tenant_id == session.tenant_id).all()
+    }
+    rows = []
+    order_rows = db.query(PlayerOrder).filter(PlayerOrder.session_id == session.id).all()
+    for order in order_rows:
+        player_name = players.get(order.player_id) or "Player"
+        product_name = products.get(order.product_id) or "Item"
+        qty = int(order.quantity or 1)
+        label = f"{product_name} {player_name}"
+        if qty > 1:
+            label = f"{label} × {qty}"
+        rows.append(
+            {
+                "id": order.id,
+                "player_id": order.player_id,
+                "player_name": player_name,
+                "product_id": order.product_id,
+                "product_name": product_name,
+                "quantity": qty,
+                "price": float(order.price),
+                "line_total": float((order.price * order.quantity).quantize(Decimal("0.01"))),
+                "label": label,
+            }
+        )
+    return rows
+
+
+def _booking_session_for_canteen(db: Session, token: str) -> tuple[TableBooking, SessionModel, SessionPlayer]:
+    booking = _booking_by_token(db, token)
+    if booking.status != "started" or not booking.session_id:
+        raise ValueError("Start playing before ordering from the canteen")
+    session = db.query(SessionModel).filter(SessionModel.id == booking.session_id).first()
+    if not session or session.status == "ended":
+        raise ValueError("This table session has ended")
+    player = (
+        db.query(SessionPlayer)
+        .filter(SessionPlayer.session_id == session.id)
+        .order_by(SessionPlayer.id.asc())
+        .first()
+    )
+    if not player:
+        raise ValueError("Player not found")
+    return booking, session, player
+
+
+def list_play_products(db: Session, token: str) -> list[dict]:
+    booking = _booking_by_token(db, token)
+    items = list_products(db, booking.tenant_id, limit=200)
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "price": float(p.price),
+            "category": p.category or "Canteen",
+            "status": p.status,
+        }
+        for p in items
+        if (p.status or "").lower() == "active"
+    ]
+
+
+def _player_for_canteen_name(db: Session, session: SessionModel, tenant_id: int, guest_name: str | None) -> SessionPlayer:
+    name = (guest_name or "").strip()
+    if len(name) < 2:
+        raise ValueError("Enter the name of the person ordering")
+    existing = (
+        db.query(SessionPlayer)
+        .filter(SessionPlayer.session_id == session.id)
+        .all()
+    )
+    for player in existing:
+        if (player.name or "").strip().lower() == name.lower():
+            return player
+    return add_player_to_session(db, session.id, tenant_id, name=name)
+
+
+def add_play_order(
+    db: Session,
+    token: str,
+    product_id: int,
+    quantity: int = 1,
+    player_name: str | None = None,
+) -> dict:
+    booking, session, default_player = _booking_session_for_canteen(db, token)
+    if quantity < 1:
+        raise ValueError("Quantity must be at least 1")
+    player = _player_for_canteen_name(
+        db,
+        session,
+        booking.tenant_id,
+        player_name or default_player.name,
+    )
+    create_order(
+        db,
+        session.id,
+        player.id,
+        product_id,
+        quantity,
+        tenant_id=booking.tenant_id,
+    )
+    return get_booking_state(db, token)
+
+
+def delete_play_order(db: Session, token: str, order_id: int) -> dict:
+    raise ValueError("Only the cashier can remove canteen items")
+
+
 def stop_booking(db: Session, token: str) -> dict:
     booking = _booking_by_token(db, token)
     if booking.status == "completed" and booking.session_id:
@@ -471,7 +668,7 @@ def stop_booking(db: Session, token: str) -> dict:
         raise ValueError("Session not found")
     if session.status != "ended":
         end_session(db, session.id, booking.tenant_id)
-        bill = calculate_bill(db, session.id, booking.tenant_id, vat_percent=Decimal("0"))
+        bill = calculate_bill(db, session.id, booking.tenant_id, vat_percent=PLAY_VAT_PERCENT)
         session.total_charge = bill["total"]
         db.commit()
     booking.status = "completed"

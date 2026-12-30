@@ -10,13 +10,17 @@ from app.core.database import get_db
 from app.models.user import User
 from app.schemas.common import SuccessResponse
 from app.services.table_booking_service import (
+    add_play_order,
     create_booking,
     get_booking_state,
     get_club_tables,
     get_table_slots,
+    list_play_products,
     list_today_bookings,
     resolve_tenant_key,
     resolve_unit_key,
+    set_session_split_player_count,
+    set_split_player_count,
     start_booking,
     stop_booking,
 )
@@ -29,6 +33,16 @@ class BookTableRequest(BaseModel):
     player_mobile: str = Field(min_length=8, max_length=50)
     slot_start: str | None = None
     start_now: bool = False
+
+
+class PlayOrderRequest(BaseModel):
+    product_id: int
+    quantity: int = Field(default=1, ge=1, le=20)
+    player_name: str | None = Field(default=None, max_length=255)
+
+
+class PlaySplitRequest(BaseModel):
+    player_count: int = Field(ge=1, le=20)
 
 
 @router.get("/public/play/session/{token}", response_model=SuccessResponse[dict])
@@ -56,6 +70,38 @@ def public_stop_booking(token: str, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return SuccessResponse(data=data, message="Bill ready")
+
+
+@router.post("/public/play/session/{token}/split", response_model=SuccessResponse[dict])
+def public_split_booking(token: str, body: PlaySplitRequest, db: Session = Depends(get_db)):
+    try:
+        data = set_split_player_count(db, token, body.player_count)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return SuccessResponse(data=data, message="Per head cost ready")
+
+
+@router.get("/public/play/session/{token}/canteen", response_model=SuccessResponse[list[dict]])
+def public_play_canteen(token: str, db: Session = Depends(get_db)):
+    try:
+        data = list_play_products(db, token)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return SuccessResponse(data=data, message="OK")
+
+
+@router.post("/public/play/session/{token}/canteen", response_model=SuccessResponse[dict], status_code=201)
+def public_play_add_order(token: str, body: PlayOrderRequest, db: Session = Depends(get_db)):
+    try:
+        data = add_play_order(db, token, body.product_id, body.quantity, body.player_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return SuccessResponse(data=data, message="Order added")
+
+
+@router.delete("/public/play/session/{token}/canteen/{order_id}", response_model=SuccessResponse[dict])
+def public_play_delete_order(token: str, order_id: int, db: Session = Depends(get_db)):
+    raise HTTPException(status_code=403, detail="Only the cashier can remove canteen items")
 
 
 @router.get("/public/play/{club_key}", response_model=SuccessResponse[dict])
@@ -96,11 +142,12 @@ def public_book_table(
             body.player_name,
             body.player_mobile,
             body.slot_start,
-            start_now=body.start_now,
+            start_now=True if body.start_now or not body.slot_start else body.start_now,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return SuccessResponse(data=data, message="Table booked")
+    started = bool(data.get("status") == "started")
+    return SuccessResponse(data=data, message="Timer started" if started else "Table booked")
 
 
 @router.get("/play/bookings", response_model=SuccessResponse[list[dict]], dependencies=[RequireCashier])
@@ -109,3 +156,17 @@ def staff_today_bookings(
     current_user: User = Depends(get_current_user),
 ):
     return SuccessResponse(data=list_today_bookings(db, current_user.tenant_id), message="OK")
+
+
+@router.post("/play/sessions/{session_id}/split", response_model=SuccessResponse[dict], dependencies=[RequireCashier])
+def staff_split_session(
+    session_id: int,
+    body: PlaySplitRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        data = set_session_split_player_count(db, session_id, current_user.tenant_id, body.player_count)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return SuccessResponse(data=data, message="Per head cost saved")

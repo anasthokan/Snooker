@@ -1,6 +1,7 @@
 """
 Session engine: start, pause, resume, end. Backend-controlled timer.
 duration = (current_time - start_time) - paused_seconds
+Paused sessions freeze at paused_at.
 """
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -39,6 +40,18 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _as_aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _elapsed_seconds(start: datetime, end: datetime) -> int:
+    return int((_as_aware(end) - _as_aware(start)).total_seconds())
+
+
 def get_session_for_tenant(db: Session, session_id: int, tenant_id: int) -> SessionModel | None:
     """Get session by id scoped to tenant."""
     return (
@@ -51,14 +64,28 @@ def get_session_for_tenant(db: Session, session_id: int, tenant_id: int) -> Sess
 def compute_duration_seconds(session: SessionModel, as_of: datetime | None = None) -> int:
     """
     duration = (current_time - start_time) - paused_seconds
-    If session is paused, include current pause interval in paused_seconds for the calculation.
+    If session is paused, freeze at paused_at so the billed clock stays still.
     """
-    end = as_of or (session.end_time if session.status == STATUS_ENDED else _now())
-    total_elapsed = int((end - session.start_time).total_seconds())
-    pause_total = session.paused_seconds
-    if session.paused_at and session.status == STATUS_PAUSED:
-        pause_total += int((_now() - session.paused_at).total_seconds())
+    start = _as_aware(session.start_time)
+    if session.status == STATUS_ENDED:
+        end = _as_aware(as_of or session.end_time or _now())
+    elif session.status == STATUS_PAUSED and session.paused_at:
+        end = _as_aware(session.paused_at)
+    else:
+        end = _as_aware(as_of or _now())
+    total_elapsed = int((end - start).total_seconds())
+    pause_total = int(session.paused_seconds or 0)
     return max(0, total_elapsed - pause_total)
+
+
+def _accumulate_pause(session: SessionModel, now: datetime) -> None:
+    """Fold the current pause into paused_seconds without changing play duration."""
+    if not session.paused_at:
+        return
+    duration_at_pause = compute_duration_seconds(session)
+    elapsed_now = _elapsed_seconds(session.start_time, now)
+    session.paused_seconds = max(0, elapsed_now - duration_at_pause)
+    session.paused_at = None
 
 
 def start_session(
@@ -155,9 +182,7 @@ def resume_session(db: Session, session_id: int, tenant_id: int) -> SessionModel
     if session.status != STATUS_PAUSED:
         raise ValueError("Session is not paused")
     now = _now()
-    if session.paused_at:
-        session.paused_seconds += int((now - session.paused_at).total_seconds())
-    session.paused_at = None
+    _accumulate_pause(session, now)
     session.status = STATUS_ACTIVE
     db.commit()
     db.refresh(session)
@@ -174,8 +199,7 @@ def end_session(db: Session, session_id: int, tenant_id: int) -> SessionModel:
         raise ValueError("Session already ended")
     now = _now()
     if session.status == STATUS_PAUSED and session.paused_at:
-        session.paused_seconds += int((now - session.paused_at).total_seconds())
-        session.paused_at = None
+        _accumulate_pause(session, now)
     session.end_time = now
     session.status = STATUS_ENDED
     db.commit()

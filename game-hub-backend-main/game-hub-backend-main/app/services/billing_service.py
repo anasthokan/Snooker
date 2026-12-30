@@ -16,7 +16,10 @@ from app.services.session_engine import get_session_for_tenant, compute_duration
 
 
 def _get_rate_for_session(db: Session, session: SessionModel) -> Optional[Decimal]:
-    """Resolve per-hour rate: weekend_price on Sat/Sun, else weekday_price. special_price not used here."""
+    """Resolve per-hour rate: staff override, else weekend_price on Sat/Sun, else weekday_price."""
+    override = getattr(session, "hourly_rate_override", None)
+    if override is not None:
+        return Decimal(str(override))
     gu = db.query(GameUnit).filter(GameUnit.id == session.game_unit_id).first()
     if not gu:
         return None
@@ -33,6 +36,7 @@ def calculate_bill(
     tenant_id: int,
     vat_percent: Decimal = Decimal("0"),
     discount_amount: Decimal = Decimal("0"),
+    hourly_rate: Decimal | None = None,
 ) -> dict:
     """
     Compute bill for session.
@@ -43,6 +47,12 @@ def calculate_bill(
     session = get_session_for_tenant(db, session_id, tenant_id)
     if not session:
         raise ValueError("Session not found")
+    if hourly_rate is not None:
+        if hourly_rate < 0:
+            raise ValueError("Hourly rate cannot be negative")
+        session.hourly_rate_override = hourly_rate
+        db.commit()
+        db.refresh(session)
     duration_seconds = compute_duration_seconds(session)
     rate = _get_rate_for_session(db, session)
     if rate is None:

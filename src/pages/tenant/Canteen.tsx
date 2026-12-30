@@ -17,12 +17,14 @@ export default function Canteen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!sessionId) return;
     const id = Number(sessionId);
     if (Number.isNaN(id)) return;
-    setLoading(true);
-    setError('');
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const [sessRes, prodRes, ordRes] = await Promise.all([
         getSession(id),
@@ -33,17 +35,21 @@ export default function Canteen() {
       setProducts(prodRes.data ?? []);
       setOrders(ordRes.data ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load');
-      setSession(null);
-      setProducts([]);
-      setOrders([]);
+      if (!silent) {
+        setError(e instanceof Error ? e.message : 'Failed to load');
+        setSession(null);
+        setProducts([]);
+        setOrders([]);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [sessionId]);
 
   useEffect(() => {
-    load();
+    void load();
+    const poll = setInterval(() => void load(true), 1000);
+    return () => clearInterval(poll);
   }, [load]);
 
   const addToPlayer = async (playerId: number, product: ProductItem, quantity: number) => {
@@ -137,7 +143,7 @@ export default function Canteen() {
           ))}
         </div>
         <div className="kpi-card" style={{ padding: '1.5rem' }}>
-          <h3 style={{ margin: '0 0 1rem 0' }}>Orders by Player</h3>
+          <h3 style={{ margin: '0 0 1rem 0' }}>Orders</h3>
           {ordersByPlayer.map(({ player, items }) => (
             <div
               key={player.id}
@@ -155,7 +161,8 @@ export default function Canteen() {
                   return (
                     <li key={o.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span>
-                        {pr?.name ?? o.product_id} × {o.quantity} = <CurrencyIcon />
+                        {pr?.name ?? o.product_id} {player.name}
+                        {o.quantity > 1 ? ` × ${o.quantity}` : ''} = <CurrencyIcon />
                         {o.price * o.quantity}
                       </span>
                       <button

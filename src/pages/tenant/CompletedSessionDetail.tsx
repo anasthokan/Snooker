@@ -14,8 +14,9 @@ import {
 } from '../../api';
 import { loadCompletedSessions } from './CompletedSessions';
 import { CurrencyIcon } from '../../components/CurrencyIcon';
+import { splitBillAmount } from '../../utils/billSplit';
 
-const VAT_PERCENT = 5;
+const VAT_PERCENT = 15;
 
 type PaymentRow = {
   amount?: number | string;
@@ -208,6 +209,8 @@ export default function CompletedSessionDetail() {
         : Math.round(((displayGameCharge + canteenTotal) * (VAT_PERCENT / 100)) * 100) / 100;
   const discount = bill?.discount_amount ?? localSession?.discount ?? 0;
   const totalAmount = bill?.total ?? localSession?.totalAmount ?? displayGameCharge + canteenTotal + Number(vatDisplay) - discount;
+  const splitCount = apiSession?.split_player_count && apiSession.split_player_count > 0 ? apiSession.split_player_count : 0;
+  const split = splitCount ? splitBillAmount(Number(totalAmount), splitCount) : null;
 
   const paid = payments.length > 0;
   const paymentMethods = payments
@@ -309,6 +312,32 @@ export default function CompletedSessionDetail() {
               {totalAmount}
             </div>
           </div>
+          {splitCount > 0 && split && (
+            <>
+              <div>
+                <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Players played</div>
+                <div>{splitCount}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Per head cost</div>
+                <div style={{ fontSize: '1.15rem', fontWeight: 700 }}>
+                  {split.playersPayingHigh > 0 && split.playersPayingLow > 0 ? (
+                    <>
+                      {split.playersPayingLow} × <CurrencyIcon />{split.perHeadLow.toFixed(2)}
+                      <div>
+                        {split.playersPayingHigh} × <CurrencyIcon />{split.perHeadHigh.toFixed(2)}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <CurrencyIcon />
+                      {split.perHeadLow.toFixed(2)}
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
           <div>
             <div style={{ fontSize: 12, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>Payment</div>
             <div>{paymentLabel}</div>
@@ -325,10 +354,12 @@ export default function CompletedSessionDetail() {
               {orders.map((o) => {
                 const product = productMap[o.product_id];
                 const productName = product?.name ?? `Product #${o.product_id}`;
+                const playerName = apiSession?.players?.find((p) => p.id === o.player_id)?.name ?? 'Player';
                 const lineTotal = Number(o.price) * o.quantity;
                 return (
                   <li key={o.id}>
-                    {productName} × {o.quantity} = <CurrencyIcon />
+                    {productName} {playerName}
+                    {o.quantity > 1 ? ` × ${o.quantity}` : ''} = <CurrencyIcon />
                     {lineTotal}
                   </li>
                 );

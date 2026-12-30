@@ -22,7 +22,10 @@ def _get_product_name(db: Session, product_id: int) -> str:
 
 
 def _get_rate_for_session(db: Session, session: SessionModel) -> Optional[Decimal]:
-    """Resolve per-hour rate: weekend_price on Sat/Sun, else weekday_price."""
+    """Resolve per-hour rate: staff override, else weekend_price on Sat/Sun, else weekday_price."""
+    override = getattr(session, "hourly_rate_override", None)
+    if override is not None:
+        return Decimal(str(override))
     gu = db.query(GameUnit).filter(GameUnit.id == session.game_unit_id).first()
     if not gu:
         return None
@@ -32,12 +35,37 @@ def _get_rate_for_session(db: Session, session: SessionModel) -> Optional[Decima
     return gu.weekday_price
 
 
+PLAY_VAT_PERCENT = Decimal("15")
+
+
+def split_bill_amount(total: Decimal | float | int | str, player_count: int | None) -> dict | None:
+    """Split a money total so the shares add back to the exact amount."""
+    if not player_count or player_count < 1:
+        return None
+    cents = int((Decimal(str(total)) * Decimal("100")).quantize(Decimal("1")))
+    base = cents // player_count
+    remainder = cents % player_count
+    low = (Decimal(base) / Decimal("100")).quantize(Decimal("0.01"))
+    high = (Decimal(base + 1) / Decimal("100")).quantize(Decimal("0.01"))
+    players_paying_high = remainder
+    players_paying_low = player_count - remainder
+    return {
+        "per_head_cost": float(low if remainder == 0 else high),
+        "per_head_low": float(low),
+        "per_head_high": float(high),
+        "players_paying_low": players_paying_low,
+        "players_paying_high": players_paying_high,
+        "split_total": float((Decimal(cents) / Decimal("100")).quantize(Decimal("0.01"))),
+    }
+
+
 def calculate_bill(
     db: Session,
     session_id: int,
     tenant_id: int,
     vat_percent: Decimal = Decimal("0"),
     discount_amount: Decimal = Decimal("0"),
+    hourly_rate: Decimal | None = None,
 ) -> dict:
     """
     Compute bill for session.
@@ -48,6 +76,12 @@ def calculate_bill(
     session = get_session_for_tenant(db, session_id, tenant_id)
     if not session:
         raise ValueError("Session not found")
+    if hourly_rate is not None:
+        if hourly_rate < 0:
+            raise ValueError("Hourly rate cannot be negative")
+        session.hourly_rate_override = hourly_rate
+        db.commit()
+        db.refresh(session)
     duration_seconds = compute_duration_seconds(session)
     rate = _get_rate_for_session(db, session)
     if rate is None:

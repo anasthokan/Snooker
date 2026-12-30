@@ -55,6 +55,8 @@ export interface ActiveSession {
   players: SessionPlayer[];
   startedAt: string;
   pausedAt?: string;
+  pausedSeconds: number;
+  durationSeconds?: number;
   isPaused: boolean;
 }
 

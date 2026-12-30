@@ -12,7 +12,7 @@ export async function calculateBill(payload: CalculateBillRequest): Promise<{ da
  */
 export async function fetchBillPdf(
   sessionId: number,
-  opts?: { vat_percent?: number; discount_amount?: number }
+  opts?: { vat_percent?: number; discount_amount?: number; hourly_rate?: number }
 ): Promise<Blob> {
   const params = new URLSearchParams();
   if (opts?.vat_percent != null) params.set('vat_percent', String(opts.vat_percent));

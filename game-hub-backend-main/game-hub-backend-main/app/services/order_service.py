@@ -19,6 +19,29 @@ def get_session_for_tenant(db: Session, session_id: int, tenant_id: int) -> Sess
     )
 
 
+def merge_duplicate_orders(db: Session, session_id: int) -> None:
+    """Keep one row per player+product and add the quantities together."""
+    orders = (
+        db.query(PlayerOrder)
+        .filter(PlayerOrder.session_id == session_id)
+        .order_by(PlayerOrder.id.asc())
+        .all()
+    )
+    kept: dict[tuple[int, int], PlayerOrder] = {}
+    changed = False
+    for order in orders:
+        key = (order.player_id, order.product_id)
+        existing = kept.get(key)
+        if existing is None:
+            kept[key] = order
+            continue
+        existing.quantity = int(existing.quantity or 0) + int(order.quantity or 0)
+        db.delete(order)
+        changed = True
+    if changed:
+        db.commit()
+
+
 def create_order(
     db: Session,
     session_id: int,
@@ -28,7 +51,7 @@ def create_order(
     price: Decimal | None = None,
     tenant_id: int | None = None,
 ) -> PlayerOrder:
-    """Create a player order. If price not given, use product price."""
+    """Create a player order, or increase quantity if the same person already ordered it."""
     session = db.query(SessionModel).filter(SessionModel.id == session_id).first()
     if not session:
         raise ValueError("Session not found")
@@ -49,7 +72,25 @@ def create_order(
         raise ValueError("Product not found")
     if tenant_id is not None and product.tenant_id != tenant_id:
         raise ValueError("Product not found")
+    if quantity < 1:
+        raise ValueError("Quantity must be at least 1")
+    merge_duplicate_orders(db, session_id)
     unit_price = price if price is not None else product.price
+    existing = (
+        db.query(PlayerOrder)
+        .filter(
+            PlayerOrder.session_id == session_id,
+            PlayerOrder.player_id == player_id,
+            PlayerOrder.product_id == product_id,
+        )
+        .order_by(PlayerOrder.id.asc())
+        .first()
+    )
+    if existing:
+        existing.quantity = int(existing.quantity or 0) + quantity
+        db.commit()
+        db.refresh(existing)
+        return existing
     order = PlayerOrder(
         session_id=session_id,
         player_id=player_id,
@@ -67,7 +108,13 @@ def list_orders_by_session(db: Session, session_id: int, tenant_id: int) -> Sequ
     session = get_session_for_tenant(db, session_id, tenant_id)
     if not session:
         return []
-    return list(session.orders)
+    merge_duplicate_orders(db, session_id)
+    return (
+        db.query(PlayerOrder)
+        .filter(PlayerOrder.session_id == session_id)
+        .order_by(PlayerOrder.id.asc())
+        .all()
+    )
 
 
 def delete_order(db: Session, order_id: int, tenant_id: int) -> bool:

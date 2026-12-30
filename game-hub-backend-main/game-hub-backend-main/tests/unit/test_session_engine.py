@@ -39,3 +39,27 @@ def test_compute_duration_seconds_returns_non_negative():
     end = start + timedelta(seconds=30)
     session = _mock_session(start, end_time=end, paused_seconds=60, status="ended")  # more pause than elapsed
     assert compute_duration_seconds(session, as_of=end) == 0
+
+
+def test_compute_duration_seconds_paused_freezes_at_pause_time():
+    start = datetime(2025, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    paused_at = start + timedelta(seconds=22, milliseconds=700)
+    session = _mock_session(start, paused_at=paused_at, paused_seconds=0, status="paused")
+    assert compute_duration_seconds(session) == 22
+    later = paused_at + timedelta(seconds=5)
+    session_later = _mock_session(start, paused_at=paused_at, paused_seconds=0, status="paused")
+    assert compute_duration_seconds(session_later, as_of=later) == 22
+
+
+def test_resume_keeps_duration_from_pause_instant():
+    from app.services.session_engine import _accumulate_pause
+
+    start = datetime(2025, 1, 1, 10, 0, 0, tzinfo=timezone.utc)
+    paused_at = start + timedelta(seconds=22, milliseconds=700)
+    resume_at = paused_at + timedelta(seconds=8, milliseconds=400)
+    session = _mock_session(start, paused_at=paused_at, paused_seconds=0, status="paused")
+    duration_at_pause = compute_duration_seconds(session)
+    _accumulate_pause(session, resume_at)
+    session.status = "active"
+    assert duration_at_pause == 22
+    assert compute_duration_seconds(session, as_of=resume_at) == 22

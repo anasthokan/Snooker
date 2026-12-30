@@ -43,6 +43,7 @@ def billing_calculate(
             current_user.tenant_id,
             vat_percent=body.vat_percent,
             discount_amount=body.discount_amount,
+            hourly_rate=body.hourly_rate,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

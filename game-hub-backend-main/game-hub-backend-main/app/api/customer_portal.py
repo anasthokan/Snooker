@@ -187,10 +187,7 @@ def customer_delete_order(
     db: Session = Depends(get_db),
     current_customer: Customer = Depends(get_current_customer),
 ):
-    ok = customer_remove_order(db, current_customer, order_id)
-    if not ok:
-        raise HTTPException(status_code=404, detail="Order not found")
-    return SuccessResponse(data={}, message="Order removed")
+    raise HTTPException(status_code=403, detail="Only the cashier can remove canteen items")
 
 
 @router.get("/sessions/{session_id}/bill", response_model=SuccessResponse[dict])

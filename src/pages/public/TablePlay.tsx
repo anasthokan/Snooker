@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   bookPlayTable,
@@ -10,8 +10,6 @@ import {
 import { CurrencyIcon } from '../../components/CurrencyIcon';
 import './TablePlay.css';
 
-type Step = 'slots' | 'entry';
-
 export default function TablePlay() {
   const { clubKey, tableKey } = useParams();
   const navigate = useNavigate();
@@ -20,9 +18,6 @@ export default function TablePlay() {
 
   const [club, setClub] = useState<PlayClubData | null>(null);
   const [table, setTable] = useState<PlayTableDetail | null>(null);
-  const [step, setStep] = useState<Step>('slots');
-  const [slotStart, setSlotStart] = useState<string | null>(null);
-  const [startNow, setStartNow] = useState(false);
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
   const [loading, setLoading] = useState(true);
@@ -57,17 +52,6 @@ export default function TablePlay() {
     void load();
   }, [load]);
 
-  const selectedLabel = useMemo(() => {
-    if (startNow) return 'Start now';
-    return table?.slots.find((s) => s.slot_start === slotStart)?.label ?? '';
-  }, [slotStart, startNow, table]);
-
-  const chooseSlot = (value: string | null, now: boolean) => {
-    setSlotStart(value);
-    setStartNow(now);
-    setStep('entry');
-  };
-
   const submit = async () => {
     if (!table) return;
     setSaving(true);
@@ -76,15 +60,15 @@ export default function TablePlay() {
       const res = await bookPlayTable(clubSlug || table.tenant_id, table.table_slug || table.unit_id, {
         player_name: name.trim(),
         player_mobile: mobile.trim(),
-        slot_start: startNow ? null : slotStart,
-        start_now: startNow,
+        slot_start: null,
+        start_now: true,
       });
       const token = res.data?.token;
-      if (!token) throw new Error('Booking failed');
+      if (!token) throw new Error('Could not start table');
       localStorage.setItem(`play_token_${table.tenant_id}_${table.unit_id}`, token);
       navigate(`/play/session/${token}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not book table');
+      setError(e instanceof Error ? e.message : 'Could not start table');
     } finally {
       setSaving(false);
     }
@@ -97,6 +81,8 @@ export default function TablePlay() {
       </div>
     );
   }
+
+  const tableBusy = table ? table.status !== 'available' || !table.can_start_now : false;
 
   return (
     <div className="play-page">
@@ -131,46 +117,35 @@ export default function TablePlay() {
           </>
         )}
 
-        {table && step === 'slots' && (
+        {table && tableBusy && (
           <div className="play-card">
-            <div className={`play-card-head ${table.status === 'available' ? 'play-card-head--green' : 'play-card-head--red'}`}>
+            <div className="play-card-head play-card-head--red">
               <h2>{table.label}</h2>
-              <p>Today's free times · {table.tenant_name}</p>
+              <p>{table.tenant_name}</p>
             </div>
             <div className="play-card-body">
-              {table.can_start_now && (
-                <button type="button" className="btn btn-primary play-now" onClick={() => chooseSlot(null, true)}>
-                  Start now
-                </button>
-              )}
-              <div className="play-slot-grid">
-                {table.slots.map((slot) => (
-                  <button
-                    key={slot.slot_start}
-                    type="button"
-                    className={`play-slot ${slot.available ? '' : 'play-slot--band'}`}
-                    disabled={!slot.available}
-                    onClick={() => chooseSlot(slot.slot_start, false)}
-                  >
-                    {slot.label}
-                    {!slot.available ? ' · Closed' : ''}
-                  </button>
-                ))}
-              </div>
+              <p style={{ marginTop: 0 }}>
+                {table.status === 'maintenance'
+                  ? 'This table is closed right now.'
+                  : 'This table is already in play. Please choose another table or wait until it is free.'}
+              </p>
             </div>
           </div>
         )}
 
-        {table && step === 'entry' && (
+        {table && !tableBusy && (
           <div className="play-card">
             <div className="play-card-head play-card-head--green">
-              <h2>Player entry</h2>
-              <p>{table.label} | {selectedLabel}</p>
+              <h2>{table.label}</h2>
+              <p>{table.tenant_name} · Timer starts when you confirm</p>
             </div>
             <div className="play-card-body">
+              <p style={{ marginTop: 0, color: 'var(--text-secondary)' }}>
+                Enter your name to start. Usage time and charges are calculated from this moment.
+              </p>
               <div className="form-group">
                 <label className="form-label">Name</label>
-                <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ahmed" />
+                <input className="form-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Anas" />
               </div>
               <div className="form-group">
                 <label className="form-label">Phone number</label>
@@ -189,15 +164,7 @@ export default function TablePlay() {
                 disabled={saving || name.trim().length < 2 || mobile.trim().length < 8}
                 onClick={() => void submit()}
               >
-                {saving ? 'Booking…' : 'Confirm booking'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ width: '100%', marginTop: '0.6rem' }}
-                onClick={() => setStep('slots')}
-              >
-                Back
+                {saving ? 'Starting…' : 'Start playing'}
               </button>
             </div>
           </div>

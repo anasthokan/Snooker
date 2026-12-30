@@ -74,6 +74,7 @@ class SessionResponse(BaseModel):
     total_charge: Decimal | None
     duration_seconds: int | None = None
     paused_at: datetime | None = None
+    split_player_count: int | None = None
     players: list[SessionPlayerResponse] = []
     model_config = {"from_attributes": True}
 

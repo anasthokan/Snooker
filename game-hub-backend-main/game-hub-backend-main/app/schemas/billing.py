@@ -12,6 +12,7 @@ class BillingCalculateRequest(BaseModel):
     session_id: int
     vat_percent: Decimal = 0
     discount_amount: Decimal = 0
+    hourly_rate: Decimal | None = None
 
 
 class BillingBreakdown(BaseModel):

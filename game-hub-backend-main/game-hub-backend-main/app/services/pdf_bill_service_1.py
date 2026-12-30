@@ -18,7 +18,7 @@ try:
 except ImportError:
     HAS_QR = False
 
-from app.services.billing_service_1 import calculate_bill, calculate_canteen_only_bill
+from app.services.billing_service_1 import calculate_bill, calculate_canteen_only_bill, split_bill_amount
 from app.services.session_engine import get_session_for_tenant
 from app.services.upload_service import get_upload_root
 from app.models.tenant import Tenant
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 # 80mm width in points
 WIDTH_80MM = 80 * mm
-HEIGHT_RECEIPT = 350
+HEIGHT_RECEIPT = 420
 LOGO_BOX_SIZE = 18 * mm  # square logo to the left of tenant name
 
 
@@ -157,6 +157,7 @@ def generate_bill_pdf(
     c.line(10, y, width - 10, y)
     y -= line_height
 
+    y = draw_left(f"Rate / hour       {float(breakdown['rate_used']):.2f}")
     y = draw_left(f"Game Charge       {float(game_charge):.2f}")
     y = draw_left(f"Canteen Charge    {float(canteen_charge):.2f}")
     y = draw_left(f"Subtotal          {float(game_charge + canteen_charge):.2f}")
@@ -166,7 +167,18 @@ def generate_bill_pdf(
     y -= line_height
     c.setFont("Helvetica-Bold", 12)
     c.drawString(10, y, f"TOTAL             {float(total):.2f}")
-    y -= line_height * 2
+    y -= line_height
+    split = split_bill_amount(total, getattr(session, "split_player_count", None))
+    if split:
+        y = draw_left(f"Players           {int(session.split_player_count)}")
+        if split["players_paying_high"] and split["players_paying_low"]:
+            low_label = "player pays" if split["players_paying_low"] == 1 else "players pay"
+            high_label = "player pays" if split["players_paying_high"] == 1 else "players pay"
+            y = draw_left(f"{split['players_paying_low']} {low_label}   {split['per_head_low']:.2f}")
+            y = draw_left(f"{split['players_paying_high']} {high_label}   {split['per_head_high']:.2f}")
+        else:
+            y = draw_left(f"Per head          {split['per_head_low']:.2f}")
+    y -= line_height
 
     # QR code
     qr_data = f"session_id={session_id}&total={float(total):.2f}"

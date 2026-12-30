@@ -162,10 +162,13 @@ export interface SessionItem {
   started_at?: string;
   ended_at?: string;
   paused_at?: string | null;
+  paused_seconds?: number;
+  duration_seconds?: number | null;
   game_type_name?: string;
   game_unit_name?: string;
   players?: SessionPlayerItem[];
   orders?: OrderItem[];
+  split_player_count?: number | null;
 }
 
 export interface StartSessionRequest {
@@ -188,6 +191,15 @@ export interface AddPlayerRequest {
 
 export interface PauseResumeEndRequest {
   session_id: number;
+}
+
+export interface SessionTimerActionResult {
+  session_id: number;
+  status: string;
+  paused_at?: string | null;
+  paused_seconds?: number;
+  start_time?: string;
+  duration_seconds?: number;
 }
 
 // —— Products ——
@@ -236,6 +248,7 @@ export interface CalculateBillRequest {
   session_id: number;
   vat_percent?: number;
   discount_amount?: number;
+  hourly_rate?: number;
 }
 
 export interface CalculateBillResponse {

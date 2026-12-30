@@ -4,7 +4,6 @@ import {
   getCustomerSession,
   getCustomerProducts,
   customerCreateOrder,
-  customerDeleteOrder,
 } from '../../api/customerPortal';
 import { CurrencyIcon } from '../../components/CurrencyIcon';
 
@@ -29,11 +28,13 @@ export default function CustomerCanteen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!sessionId) return;
     const id = Number(sessionId);
-    setLoading(true);
-    setError('');
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const [sessRes, prodRes] = await Promise.all([
         getCustomerSession(id),
@@ -42,15 +43,19 @@ export default function CustomerCanteen() {
       setSession((sessRes.data as unknown as SessionData) ?? null);
       setProducts(prodRes.data ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load');
-      setSession(null);
+      if (!silent) {
+        setError(e instanceof Error ? e.message : 'Failed to load');
+        setSession(null);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [sessionId]);
 
   useEffect(() => {
     void load();
+    const poll = setInterval(() => void load(true), 1000);
+    return () => clearInterval(poll);
   }, [load]);
 
   const addItem = async (productId: number, quantity = 1) => {
@@ -65,15 +70,6 @@ export default function CustomerCanteen() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to add item');
-    }
-  };
-
-  const removeItem = async (orderId: number) => {
-    try {
-      await customerDeleteOrder(orderId);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to remove');
     }
   };
 
@@ -151,9 +147,6 @@ export default function CustomerCanteen() {
                     {productMap[o.product_id]?.name ?? 'Item'} × {o.quantity} = <CurrencyIcon />
                     {(o.price * o.quantity).toFixed(2)}
                   </span>
-                  <button type="button" className="btn btn-ghost" onClick={() => void removeItem(o.id)}>
-                    Remove
-                  </button>
                 </li>
               ))}
             </ul>

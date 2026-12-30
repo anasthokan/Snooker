@@ -80,7 +80,7 @@ export default function TableQr() {
         <div>
           <h2>Table QR codes</h2>
           <p style={{ margin: '0.35rem 0 0', color: 'var(--text-secondary)' }}>
-            Print a code for each table. Players scan, book a free slot, then START and STOP themselves.
+            Print a code for each table. Players scan, enter their name, and the timer starts automatically.
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={() => window.print()}>

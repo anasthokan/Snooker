@@ -51,12 +51,22 @@ async def lifespan(app: FastAPI):
     """Startup/shutdown lifecycle."""
     logger.info("GameHub Pro API starting")
     try:
+        from sqlalchemy import inspect, text
+
         from app.core.database import engine
         from app.models.table_booking import TableBooking
 
         TableBooking.__table__.create(bind=engine, checkfirst=True)
+        inspector = inspect(engine)
+        session_columns = {col["name"] for col in inspector.get_columns("sessions")}
+        if "hourly_rate_override" not in session_columns:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE sessions ADD COLUMN hourly_rate_override NUMERIC(10, 2)"))
+        if "split_player_count" not in session_columns:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE sessions ADD COLUMN split_player_count INTEGER"))
     except Exception:
-        logger.exception("Could not ensure table_bookings exists")
+        logger.exception("Could not ensure table_bookings / session billing columns exist")
     yield
     logger.info("GameHub Pro API shutting down")
 

@@ -10,6 +10,7 @@ import {
 } from '../../api';
 import type { GameTypeItem, GameUnitItem, SessionItem } from '../../api/types';
 import { CurrencyIcon } from '../../components/CurrencyIcon';
+import { sessionElapsedSeconds } from '../../utils/sessionTimer';
 import './TableFloor.css';
 
 type TableStatus = 'available' | 'occupied' | 'paused' | 'maintenance';
@@ -76,11 +77,7 @@ function formatClock(totalSeconds: number) {
 }
 
 function sessionSeconds(session: SessionItem, now: number) {
-  if (!session.started_at) return 0;
-  if (session.status === 'paused' && session.paused_at) {
-    return Math.max(0, Math.floor((new Date(session.paused_at).getTime() - new Date(session.started_at).getTime()) / 1000));
-  }
-  return Math.max(0, Math.floor((now - new Date(session.started_at).getTime()) / 1000));
+  return sessionElapsedSeconds(session, now);
 }
 
 function currentRate(unit: GameUnit) {

@@ -28,6 +28,8 @@ class Session(Base, TimestampMixin, TenantMixin):
     paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when current pause started
     status: Mapped[str] = mapped_column(String(50), nullable=False, index=True)  # active, paused, ended
     total_charge: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    hourly_rate_override: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    split_player_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     game_type: Mapped["GameType"] = relationship("GameType", back_populates="sessions")
     game_unit: Mapped["GameUnit"] = relationship("GameUnit", back_populates="sessions")
